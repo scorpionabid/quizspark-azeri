@@ -67,6 +67,53 @@ export function detectFormat(
 }
 
 /**
+ * Sual mətnini oxunaqlı hala gətirir:
+ *  - HTML teqləri sərhədində itən boşluqları bərpa edir ("verir.Sual" → "verir. Sual")
+ *  - daxili "Sual 41." nömrələməsini silir (başlıqda artıq göstərilir)
+ *  - artıq boşluqları/sətir keçidlərini yığır
+ *  - uzun mətnlərdə kontekst ilə sualı iki abzasа ayırır
+ */
+export function normalizeQuestionText(raw?: string | null): string {
+  if (!raw) return '';
+  let t = String(raw).replace(/\r\n/g, '\n');
+
+  // Teq sərhədində itən boşluq: "verir.Sual" → "verir. Sual"
+  t = t.replace(/([.!?…])(?=[^\s\d])/g, '$1 ');
+  // Vergül/nöqtəli vergüldən sonra boşluq (rəqəmlərə toxunmadan: 3,5)
+  t = t.replace(/([,;:])(?=[^\s\d])/g, '$1 ');
+
+  // Daxili nömrələmə yalnız mətnin ORTASINDADIRSA silinir ("verir. Sual 41. ...")
+  t = t.replace(/\s+Sual\s*\d+\s*[.):]\s*/gi, ' ');
+
+  // Əvvəldəki nömrələmə yalnız kifayət qədər mətn qalırsa silinir
+  const lead = t.match(/^Sual\s*\d+\s*[.):]\s+/i);
+  if (lead && t.length - lead[0].length > 20) {
+    t = t.slice(lead[0].length).trim();
+  }
+
+  // Boşluqları yığ
+  t = t.replace(/[ \t]+/g, ' ');
+  t = t.replace(/ *\n */g, '\n');
+  t = t.replace(/\n{3,}/g, '\n\n').trim();
+
+  // Uzun mətn: kontekst abzası + sual abzası
+  if (!t.includes('\n\n') && t.length > 120) {
+    const qIdx = t.lastIndexOf('?');
+    if (qIdx > 100) {
+      let start = 0;
+      for (let i = qIdx; i > 0; i--) {
+        if (/[.!?]/.test(t[i - 1]) && t[i] === ' ') { start = i + 1; break; }
+      }
+      if (start > 40) {
+        t = t.slice(0, start).trim() + '\n\n' + t.slice(start).trim();
+      }
+    }
+  }
+
+  return t.replace(/ {2,}/g, ' ').trim();
+}
+
+/**
  * Markdown mətni daxilindəki şəkilləri avtomatik tanıyıb ayırır.
  */
 export function extractMedia(target: Partial<ParsedQuestion>) {
@@ -96,7 +143,7 @@ export function extractMetadata(lines: string[], target: Partial<ParsedQuestion>
       .replace(/^\*\*([^*]+?)\*\*\s*([-:])/, '$1$2')
       .replace(/^\*\*([^*]+?)\s*([-:])\*\*/, '$1$2');
     const metaMatch = clean.match(
-      /^(İzahat(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|Izahat(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|İzah(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|Izah(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|Explanation(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|Açıqlama(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|Qiymətləndirmə meyarları|Nümunə cavab|Numune cavab|Sample answer|Alt-standart|Alt standart|Answer lines|İzahat|Izahat|İzah|Izah|Explanation|Açıqlama|İpucu|Ipucu|Hint|Kateqoriya|Category|Fənn|Fenn|Subject|Sinif|Grade|Mövzu|Movzu|Topic|Standart|Standard|Səviyyə|Seviyye|Level|Çətinlik|Cetinlik|Difficulty|Çəki|Ceki|Bal|Xal|Weight|Points|Bloom|Taqlar|Tags|Meyarlar|Rubrika|Rubric|Sətir|Setir|ANSWER|Düzgün cavab|Doğru cavab|Düzgün|Cavab|Doğru|Tolerans|Tolerance|Dil|Language|Şəkil|Sekil|Image|Photo|Video|Model|3D|3d_model|Audio|Media)\s*[-:]?\s*(.+)$/i,
+      /^(İzahat(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|Izahat(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|İzah(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|Izah(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|Explanation(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|Açıqlama(?:\s+\(?[A-Za-z\d]\)?|\([A-Za-z\d]\))|Qiymətləndirmə meyarları|Nümunə cavab|Numune cavab|Sample answer|Alt-standart|Alt standart|Answer lines|İzahat|Izahat|İzah|Izah|Explanation|Açıqlama|İpucu|Ipucu|Hint|Keyfiyyət|Keyfiyyet|Quality|Reytinq|Rating|Kateqoriya|Category|Fənn|Fenn|Subject|Sinif|Grade|Mövzu|Movzu|Topic|Standart|Standard|Səviyyə|Seviyye|Level|Çətinlik|Cetinlik|Difficulty|Çəki|Ceki|Bal|Xal|Weight|Points|Bloom|Taqlar|Tags|Meyarlar|Rubrika|Rubric|Sətir|Setir|ANSWER|Düzgün cavab|Doğru cavab|Düzgün|Cavab|Doğru|Tolerans|Tolerance|Dil|Language|Şəkil|Sekil|Image|Photo|Video|Model|3D|3d_model|Audio|Media)\s*[-:]?\s*(.+)$/i,
     );
     if (!metaMatch) continue;
     const keyRaw = metaMatch[1];
@@ -125,6 +172,15 @@ export function extractMetadata(lines: string[], target: Partial<ParsedQuestion>
       target.explanation = value;
     } else if (['ipucu', 'hint'].includes(key)) {
       target.hint = value;
+    } else if (['keyfiyyət', 'keyfiyyet', 'quality', 'reytinq', 'rating'].includes(key)) {
+      const numMatch = value.match(/\d+(?:[.,]\d+)?/);
+      if (numMatch) {
+        let q = parseFloat(numMatch[0].replace(',', '.'));
+        if (!isNaN(q)) {
+          if (q > 1) q = q / 100;      // 85 → 0.85
+          if (q >= 0 && q <= 1) target.quality_score = Math.round(q * 100) / 100;
+        }
+      }
     } else if (['kateqoriya', 'category'].includes(key)) {
       target.category = value;
     } else if (['fənn', 'fenn', 'subject'].includes(key)) {

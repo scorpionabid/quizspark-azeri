@@ -1,5 +1,6 @@
 import { QuestionBankItem } from '@/hooks/useQuestionBank';
 import { PreviewQuestion } from '@/utils/parsers/types';
+import { normalizeQuestionText } from '@/utils/parsers/parser-utils';
 
 // ─── File download ───────────────────────────────────────────────────────────
 
@@ -28,7 +29,7 @@ export function formatQuestionsForImport(
   preview: PreviewQuestion[],
 ): Omit<QuestionBankItem, 'id' | 'created_at' | 'updated_at'>[] {
   return preview.map((q) => ({
-    question_text: q.question_text,
+    question_text: normalizeQuestionText(q.question_text),
     question_type: q.question_type,
     options: q.options,
     correct_answer: q.correct_answer,
@@ -70,7 +71,7 @@ export function formatQuestionsForImport(
           }, [])
         : null,
     feedback_enabled: null,
-    quality_score: null,
+    quality_score: q.quality_score ?? null,
     usage_count: null,
     subject: q.subject ?? null,
     grade: q.grade ?? null,

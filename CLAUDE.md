@@ -57,3 +57,43 @@ Migration files go in [supabase/migrations/](supabase/migrations/) with the nami
 - Path alias `@/` maps to `src/` (configured in [vite.config.ts](vite.config.ts) and [tsconfig.json](tsconfig.json))
 - Before creating a new hook, component, or utility, search for existing implementations to avoid duplication
 - Business logic belongs in hooks (`src/hooks/`), not in page components
+
+## Question Import Rules (sual importu)
+
+Detailed agent rules also live in [AGENTS.md](AGENTS.md). Summary:
+
+**Supported formats** — `src/utils/parsers/`:
+- **Moodle XML** — all types (multichoice, shortanswer, essay, matching, numerical, cloze) + embedded images.
+- **Markdown** — all types: options (`A) …` + `Cavab: C`), short answer (no options + `Cavab:`),
+  essay (`Tip: essay|esse|yazılı`), `Tip: matching|ordering|fill_blank|numerical|code`.
+- JSON / CSV / GIFT / Aiken.
+
+**Metadata keys** (Markdown line, or XML `<tag><text>key: value</text></tag>` / `<category>`):
+
+| Field | Keys | Canonical value |
+|---|---|---|
+| subject | `fənn`, `subject` | `Riyaziyyat` |
+| grade | `sinif`, `grade` | `6-ci sinif` (normalized from `6` too) |
+| topic | `mövzu`, `topic` | free text |
+| standard | `standart`, `standard` | e.g. `6-2.1.4` |
+| level | `səviyyə`, `level`, `çətinlik` | `I` / `II` / `III` / `IV` |
+| quality | `keyfiyyət`, `quality` | `0–1` (`85` → `0.85`) |
+| weight | `çəki`, `bal`, `weight` | number |
+
+Level mapping: `sadə/asan → I`, `orta → II`, `mürəkkəb/yüksək → III`, `çətin → IV`.
+XML `<qtimetadata>` is read as well. `usage_count` / `feedback_enabled` are system fields — never import them.
+
+**Images** — base64 `data:image/...` is uploaded by `hydrateEmbeddedImages()`
+(`src/hooks/useImportPreview.ts`) to the Supabase `question-images` bucket, deduplicated,
+and only the **public URL** is stored. Never keep base64 in the database.
+
+**Question text** — always pass through `normalizeQuestionText()` (`src/utils/parsers/parser-utils.ts`):
+restores spaces lost at HTML tag boundaries (`verir.Sual` → `verir. Sual`), strips internal
+`Sual 41.` numbering, collapses whitespace and splits long texts into context ⏎⏎ question.
+`QuizPlaying.tsx` renders with `whitespace-pre-line`, so the paragraph break is visible.
+
+**Validation** — open types (essay, short_answer) do not require options and must not produce
+`no_options` / `missing_answer` warnings. Do not default every Markdown block to `multiple_choice`.
+
+**Round-trip** — Markdown export must stay importable: `Fənn:`/`Sinif:` header, `Mövzu:`, `Çəki:`,
+`İzahat:`, `Şəkil:` lines, no `---` separators, options directly under the `#` heading.

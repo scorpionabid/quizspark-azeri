@@ -32,6 +32,7 @@ export interface PreviewQuestion {
   essay_rubric?: string[] | Record<string, unknown>[] | null;
   sample_answer?: string | null;
   answer_lines?: number | null;
+  quality_score?: number | null;
 }
 
 export interface ParseWarning {

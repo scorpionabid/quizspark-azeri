@@ -53,6 +53,79 @@ async function uploadBase64Image(dataUri: string): Promise<string | null> {
   }
 }
 
+/**
+ * Data-URI (base64) şəkilləri Supabase `question-images` bucket-inə yükləyir.
+ * Həm Moodle XML, həm də Markdown importunda istifadə olunur.
+ * Dublikat şəkillər (eyni base64) bir dəfə yüklənir.
+ */
+async function hydrateEmbeddedImages(
+  questions: PreviewQuestion[],
+): Promise<PreviewQuestion[]> {
+  const totalImages = questions.reduce((sum, q) => {
+    let n = q.question_image_url?.startsWith('data:') ? 1 : 0;
+    if (q.option_images) {
+      n += Object.values(q.option_images as Record<string, string>)
+        .filter((v) => v.startsWith('data:')).length;
+    }
+    return sum + n;
+  }, 0);
+
+  if (totalImages === 0) return questions;
+
+  toast.info(`${totalImages} şəkil yüklənir...`);
+  let uploadedCount = 0;
+  let failedCount = 0;
+  let dedupCount = 0;
+
+  // Deduplication cache: base64 fingerprint → Supabase public URL
+  const dedupCache = new Map<string, string>();
+
+  const getOrUpload = async (uri: string): Promise<string | null> => {
+    const fp = `${uri.length}:${uri.slice(5, 69)}`;
+    if (dedupCache.has(fp)) { dedupCount++; return dedupCache.get(fp)!; }
+    const url = await uploadBase64Image(uri);
+    if (url) { dedupCache.set(fp, url); uploadedCount++; } else { failedCount++; }
+    return url;
+  };
+
+  // Process sequentially so progress is predictable
+  const updated: PreviewQuestion[] = [];
+  for (const q of questions) {
+    const next = { ...q };
+
+    if (next.question_image_url?.startsWith('data:')) {
+      next.question_image_url = await getOrUpload(next.question_image_url);
+    }
+
+    if (next.option_images) {
+      const uploadedOpts: Record<number, string> = {};
+      for (const [idxStr, uri] of Object.entries(
+        next.option_images as Record<string, string>,
+      )) {
+        const idx = Number(idxStr);
+        if (uri.startsWith('data:')) {
+          const url = await getOrUpload(uri);
+          if (url) uploadedOpts[idx] = url;
+        } else {
+          uploadedOpts[idx] = uri;
+        }
+      }
+      next.option_images = Object.keys(uploadedOpts).length ? uploadedOpts : null;
+    }
+
+    updated.push(next);
+  }
+
+  const dedupNote = dedupCount > 0 ? ` (${dedupCount} dublikat keçildi)` : '';
+  if (failedCount > 0) {
+    toast.warning(`${uploadedCount} şəkil yükləndi, ${failedCount} uğursuz oldu${dedupNote}.`);
+  } else {
+    toast.success(`${uploadedCount} şəkil uğurla yükləndi${dedupNote}.`);
+  }
+
+  return updated;
+}
+
 interface ImportStats {
   total: number;
   invalid: number;
@@ -124,77 +197,15 @@ export function useImportPreview(): UseImportPreviewReturn {
 
         parsed = r.questions;
         invalidCount = r.invalidCount;
-
-        // ── Upload embedded base64 images to Supabase storage ───────────────
-        // Count total base64 images (question + option images)
-        const totalImages = parsed.reduce((sum, q) => {
-          let n = q.question_image_url?.startsWith('data:') ? 1 : 0;
-          if (q.option_images) {
-            n += Object.values(q.option_images as Record<string, string>)
-              .filter(v => v.startsWith('data:')).length;
-          }
-          return sum + n;
-        }, 0);
-
-        if (totalImages > 0) {
-          toast.info(`${totalImages} şəkil yüklənir...`);
-          let uploadedCount = 0;
-          let failedCount   = 0;
-          let dedupCount    = 0;
-
-          // Deduplication cache: base64 fingerprint → Supabase public URL
-          const dedupCache = new Map<string, string>();
-
-          const getOrUpload = async (uri: string): Promise<string | null> => {
-            // Fingerprint: length + first 64 chars (fast, collision-resistant within one file)
-            const fp = `${uri.length}:${uri.slice(5, 69)}`;
-            if (dedupCache.has(fp)) { dedupCount++; return dedupCache.get(fp)!; }
-            const url = await uploadBase64Image(uri);
-            if (url) { dedupCache.set(fp, url); uploadedCount++; }
-            else { failedCount++; }
-            return url;
-          };
-
-          // Process sequentially so progress is predictable
-          const updatedParsed: PreviewQuestion[] = [];
-          for (const q of parsed) {
-            const updated = { ...q };
-
-            if (updated.question_image_url?.startsWith('data:')) {
-              updated.question_image_url = await getOrUpload(updated.question_image_url);
-            }
-
-            if (updated.option_images) {
-              const uploadedOpts: Record<number, string> = {};
-              for (const [idxStr, uri] of Object.entries(updated.option_images as Record<string, string>)) {
-                const idx = Number(idxStr);
-                if (uri.startsWith('data:')) {
-                  const url = await getOrUpload(uri);
-                  if (url) uploadedOpts[idx] = url;
-                } else {
-                  uploadedOpts[idx] = uri;
-                }
-              }
-              updated.option_images = Object.keys(uploadedOpts).length ? uploadedOpts : null;
-            }
-
-            updatedParsed.push(updated);
-          }
-
-          parsed = updatedParsed;
-
-          const dedupNote = dedupCount > 0 ? ` (${dedupCount} dublikat keçildi)` : '';
-          if (failedCount > 0) {
-            toast.warning(`${uploadedCount} şəkil yükləndi, ${failedCount} uğursuz oldu${dedupNote}.`);
-          } else {
-            toast.success(`${uploadedCount} şəkil uğurla yükləndi${dedupNote}.`);
-          }
-        }
+        parsed = await hydrateEmbeddedImages(parsed);
       } else {
         const result = parseMarkdownFull(content);
         parsed = result.questions as PreviewQuestion[];
         setImportWarnings(result.warnings);
         invalidCount = result.warnings.filter((w) => w.severity === 'error').length;
+
+        // Markdown içindəki data-URI şəkilləri də avtomatik yüklə
+        parsed = await hydrateEmbeddedImages(parsed);
       }
 
       if (parsed.length === 0) {

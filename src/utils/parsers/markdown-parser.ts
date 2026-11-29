@@ -5,7 +5,7 @@ import {
   parseMarkdownOneLinePerQuestion,
 } from './markdown-block-parser';
 import { parseMarkdownFormat1, parseMarkdownFormat2 } from './markdown-format-parsers';
-import { extractMetadata } from './parser-utils';
+import { extractMetadata, normalizeQuestionText } from './parser-utils';
 import { buildMetaRE } from './markdown-utils';
 
 export { parseSingleBlock, parseMarkdownSeparated };
@@ -39,6 +39,16 @@ function extractFileFrontmatter(rawContent: string): {
   return { defaults, body };
 }
 
+function normalizeResult(result: ParseResult): ParseResult {
+  return {
+    ...result,
+    questions: result.questions.map((q) => ({
+      ...q,
+      question_text: normalizeQuestionText(q.question_text),
+    })),
+  };
+}
+
 function applyFileDefaults(result: ParseResult, defaults: Partial<ParsedQuestion>): ParseResult {
   if (Object.keys(defaults).length === 0) return result;
   return {
@@ -59,26 +69,49 @@ function applyFileDefaults(result: ParseResult, defaults: Partial<ParsedQuestion
 }
 
 /**
+ * `Tip: essay` sətri bəzən başlıqdan (#) ƏVVƏL gəlir. Blok bölgüsü `#` ilə
+ * aparıldığı üçün həmin sətir ayrı "sualsız" blok yaradırdı.
+ * Bu funksiya tip sətrini başlıqdan sonraya keçirir.
+ */
+function hoistTipLines(content: string): string {
+  const lines = content.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^Tip\s*:/i.test(lines[i].trim())) continue;
+    let j = i + 1;
+    while (j < lines.length && !lines[j].trim()) j++;
+    if (j >= lines.length) continue;
+    if (!/^#{1,6}\s+/.test(lines[j].trim())) continue;
+    const tip = lines[i];
+    lines[i] = lines[j];
+    lines[j] = tip;
+  }
+  return lines.join('\n');
+}
+
+/**
  * Əsas Markdown parser — formatı avtomatik aşkarlayır və uyğun alt-parseri çağırır.
  */
 export const parseMarkdownFull = (rawContent: string): ParseResult => {
-  const { defaults, body: content } = extractFileFrontmatter(rawContent);
+  const { defaults, body: rawBody } = extractFileFrontmatter(rawContent);
+  const content = hoistTipLines(rawBody);
 
   const horizontalRule = /^(?:---+|===+|___+|\*\*\*+|⸻+|—+)\s*$/m;
   if (horizontalRule.test(content)) {
     const result = parseMarkdownSeparated(content);
-    if (result.questions.length > 0) return applyFileDefaults(result, defaults);
+    if (result.questions.length > 0)
+      return normalizeResult(applyFileDefaults(result, defaults));
   }
 
   // H1 başlıq — Format1
   if (/^#\s+.+/m.test(content)) {
-    return applyFileDefaults(parseMarkdownFormat1(content), defaults);
+    return normalizeResult(applyFileDefaults(parseMarkdownFormat1(content), defaults));
   }
 
   // Numbered suallar — Format2
   if (/^\d+[.):]\s+/m.test(content)) {
     const result = parseMarkdownFormat2(content);
-    if (result.questions.length > 0) return applyFileDefaults(result, defaults);
+    if (result.questions.length > 0)
+      return normalizeResult(applyFileDefaults(result, defaults));
   }
 
   // "Bir sətir = bir sual" heuristic:
@@ -93,12 +126,14 @@ export const parseMarkdownFull = (rawContent: string): ParseResult => {
     // Ən azı 2 sual VƏ >25% sətirdə cavab keyword-u inline varsa
     if (inlineAnswerCount >= 2 && ratio > 0.25) {
       const result = parseMarkdownOneLinePerQuestion(content);
-      if (result.questions.length > 0) return applyFileDefaults(result, defaults);
+      if (result.questions.length > 0)
+        return normalizeResult(applyFileDefaults(result, defaults));
     }
   }
 
   const singleResult = parseSingleBlock(content, 0);
-  if (singleResult.questions.length > 0) return applyFileDefaults(singleResult, defaults);
+  if (singleResult.questions.length > 0)
+    return normalizeResult(applyFileDefaults(singleResult, defaults));
 
   return { questions: [], warnings: [] };
 };

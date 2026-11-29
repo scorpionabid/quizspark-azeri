@@ -6,7 +6,7 @@ import { ParseWarning } from './types';
  * Bütün blok parser-lərin paylaşdığı baza keyword dəsti.
  */
 const BASE_META =
-  'İzah|Izah|İzahat|Izahat|Explanation|Açıqlama|İpucu|Ipucu|Hint|Kateqoriya|Category|Fənn|Fenn|Subject|Sinif|Grade|Mövzu|Movzu|Topic|Alt-standart|Alt standart|Standart|Standard|Səviyyə|Seviyye|Level|Çətinlik|Cetinlik|Difficulty|Çəki|Ceki|Bal|Xal|Weight|Points|Bloom|Taqlar|Tags|Meyarlar|Qiymətləndirmə meyarları|Rubrika|Rubric|Nümunə cavab|Numune cavab|Sample answer|Sətir|Setir|Answer lines|Tip|Type|Şəkil|Sekil|Image|Photo|Media|Video|Model|3D|3d_model|Audio';
+  'İzah|Izah|İzahat|Izahat|Explanation|Açıqlama|İpucu|Ipucu|Hint|Keyfiyyət|Keyfiyyet|Quality|Reytinq|Rating|Kateqoriya|Category|Fənn|Fenn|Subject|Sinif|Grade|Mövzu|Movzu|Topic|Alt-standart|Alt standart|Standart|Standard|Səviyyə|Seviyye|Level|Çətinlik|Cetinlik|Difficulty|Çəki|Ceki|Bal|Xal|Weight|Points|Bloom|Taqlar|Tags|Meyarlar|Qiymətləndirmə meyarları|Rubrika|Rubric|Nümunə cavab|Numune cavab|Sample answer|Sətir|Setir|Answer lines|Tip|Type|Şəkil|Sekil|Image|Photo|Media|Video|Model|3D|3d_model|Audio';
 
 /**
  * Cavab keyword-ləri — fill_blank, numerical, code, generic bloklar üçün.
@@ -22,6 +22,12 @@ export function buildMetaRE(extra?: string): RegExp {
 }
 
 // ─── Paylaşılan sabitlər ──────────────────────────────────────────────────────
+
+/** `Tip: essay` / `Tip: esse` / `Tip: yazılı` → açıq cavab */
+export const ESSAY_TIP_RE = /(essay|esse|yazılı|yazili|açıq cavab|aciq cavab|open answer)/i;
+
+/** `Tip: qısa cavab` / `Tip: short answer` */
+export const SHORT_TIP_RE = /(qısa cavab|qisa cavab|short answer|kısa cavab)/i;
 
 /** `Tip:` etiket sətiri */
 export const TIP_LINE_RE = /^Tip\s*:/i;

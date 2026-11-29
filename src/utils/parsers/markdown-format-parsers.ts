@@ -8,6 +8,8 @@ import {
   buildMetaRE,
   ANSWER_META,
   isMatchingBlock,
+  ESSAY_TIP_RE,
+  SHORT_TIP_RE,
 } from './markdown-utils';
 
 import {
@@ -154,6 +156,17 @@ export function parseMarkdownFormat1(content: string): ParseResult {
       }
     }
 
+    // ── Qısa cavab / esse aşkarlaması ───────────────────────────────────────
+    const optionCount = (result.options as string[]).length;
+    if (optionCount === 0) {
+      if (ESSAY_TIP_RE.test(tipValue)) result.question_type = 'essay';
+      else if (SHORT_TIP_RE.test(tipValue)) result.question_type = 'short_answer';
+      else if (result.correct_answer) result.question_type = 'short_answer';
+    } else if (ESSAY_TIP_RE.test(tipValue)) {
+      result.question_type = 'essay';
+      result.options = null;
+    }
+
     const missingText = warnIfMissingText(questionText, lineOffset);
     if (missingText) warnings.push(missingText);
 
@@ -161,7 +174,10 @@ export function parseMarkdownFormat1(content: string): ParseResult {
       warnings.push(...warnDuplicateOptions(result.options as string[], lineOffset));
     }
 
-    if (result.options && (result.options as string[]).length === 0) {
+    const isOpenType =
+      result.question_type === 'essay' || result.question_type === 'short_answer';
+
+    if (!isOpenType && result.options && (result.options as string[]).length === 0) {
       warnings.push({
         line: lineOffset,
         type: 'no_options',
@@ -170,7 +186,8 @@ export function parseMarkdownFormat1(content: string): ParseResult {
       });
     }
 
-    if (!result.correct_answer && result.question_type !== 'matching') {
+    if (!result.correct_answer && result.question_type !== 'matching'
+        && result.question_type !== 'essay') {
       warnings.push(warnIfMissingAnswer(questionText, lineOffset));
     }
 
@@ -204,6 +221,10 @@ export function parseMarkdownFormat2(content: string): ParseResult {
     const headerMatch = lines[0].match(/^\d+[.):]\s+(.+)/);
     if (!headerMatch) continue;
     const questionText = headerMatch[1].trim();
+    const tipLine = lines.find((l) => /^Tip\s*:/i.test(l));
+    const tipValue = tipLine
+      ? tipLine.replace(/^Tip\s*:\s*/i, '').trim().toLowerCase()
+      : '';
     const firstLineNum = content.split(block)[0].split('\n').length + 1;
 
     const result: Partial<ParsedQuestion> = {
@@ -243,6 +264,13 @@ export function parseMarkdownFormat2(content: string): ParseResult {
       result.question_type = 'true_false';
     }
 
+    // ── Qısa cavab / esse aşkarlaması ───────────────────────────────────────
+    if (opts.length === 0) {
+      if (ESSAY_TIP_RE.test(tipValue)) result.question_type = 'essay';
+      else if (SHORT_TIP_RE.test(tipValue) || result.correct_answer)
+        result.question_type = 'short_answer';
+    }
+
     const missingText = warnIfMissingText(questionText, firstLineNum);
     if (missingText) warnings.push(missingText);
 
@@ -250,7 +278,8 @@ export function parseMarkdownFormat2(content: string): ParseResult {
       warnings.push(...warnDuplicateOptions(optLines, firstLineNum));
     }
 
-    if (optLines.length === 0 && result.question_type !== 'short_answer') {
+    if (optLines.length === 0 && result.question_type !== 'short_answer'
+        && result.question_type !== 'essay') {
       warnings.push({
         line: firstLineNum,
         type: 'no_options',

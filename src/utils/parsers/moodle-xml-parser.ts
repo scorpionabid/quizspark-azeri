@@ -1,4 +1,5 @@
 import { PreviewQuestion } from './types';
+import { normalizeQuestionText } from './parser-utils';
 
 export interface MoodleParseResult {
   questions: PreviewQuestion[];
@@ -32,6 +33,136 @@ function parseCategoryPath(path: string): string {
   const cleaned = path.replace(/^\$course\$\//, '').replace(/^top\//, '');
   const segments = cleaned.split('/').map(s => s.trim()).filter(Boolean);
   return segments[segments.length - 1] ?? cleaned.trim();
+}
+
+// ─── Curriculum metadata (sinif / mövzu / səviyyə / standart) ────────────────
+
+export interface CurriculumMeta {
+  subject?: string;
+  grade?: string;
+  topic?: string;
+  curriculum_standard?: string;
+  difficulty_level?: string;
+  quality_score?: string;
+}
+
+type DifficultyLevel = 'I' | 'II' | 'III' | 'IV';
+
+const LEVEL_ALIASES: Record<string, DifficultyLevel> = {
+  i: 'I', '1': 'I', asan: 'I', sade: 'I', 'sadə': 'I',
+  ii: 'II', '2': 'II', orta: 'II',
+  iii: 'III', '3': 'III', yuksek: 'III', 'yüksək': 'III',
+  murekkeb: 'III', 'mürəkkəb': 'III',
+  iv: 'IV', '4': 'IV', citin: 'IV', 'çətin': 'IV',
+};
+
+const LEVEL_TO_DIFFICULTY: Record<DifficultyLevel, string> = {
+  I: 'asan', II: 'orta', III: 'orta', IV: 'çətin',
+};
+
+/** "85" | "0,85" → 0.85 */
+function parseQualityScore(raw?: string | null): number | undefined {
+  if (!raw) return undefined;
+  const m = raw.match(/\d+(?:[.,]\d+)?/);
+  if (!m) return undefined;
+  let q = parseFloat(m[0].replace(',', '.'));
+  if (isNaN(q)) return undefined;
+  if (q > 1) q = q / 100;
+  if (q < 0 || q > 1) return undefined;
+  return Math.round(q * 100) / 100;
+}
+
+/** "orta" | "II səviyyə" | "mürəkkəb" → "II" */
+function normalizeDifficultyLevel(raw?: string | null): DifficultyLevel | undefined {
+  if (!raw) return undefined;
+  const key = raw
+    .toString()
+    .trim()
+    .toLowerCase()
+    .replace(/\s*s[əe]viyy[əe]s?\.?/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!key) return undefined;
+  if (LEVEL_ALIASES[key]) return LEVEL_ALIASES[key];
+  if (['i', 'ii', 'iii', 'iv'].includes(key)) return key.toUpperCase() as DifficultyLevel;
+  if (key.startsWith('mür') || key.startsWith('mur')) return 'III';
+  return undefined;
+}
+
+/** "6" → "6-ci sinif", "6-cı sinif" → "6-ci sinif" */
+function normalizeGrade(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const t = raw.trim();
+  const onlyNum = t.match(/^(\d{1,2})$/);
+  if (onlyNum) return `${onlyNum[1]}-ci sinif`;
+  const withWord = t.match(/^(\d{1,2})\s*-?\s*(ci|cı|cu|cü|inci|ıncı)\s*sinif$/i);
+  if (withWord) return `${withWord[1]}-ci sinif`;
+  return t;
+}
+
+/** Tag-lərdən ("mövzu: Faiz", "səviyyə: orta" …) metadata çıxarır. */
+function extractTagMetadata(tags: string[]): CurriculumMeta {
+  const KEYS: Record<string, keyof CurriculumMeta> = {
+    'fənn': 'subject', fenn: 'subject', subject: 'subject',
+    sinif: 'grade', grade: 'grade', class: 'grade',
+    'mövzu': 'topic', movzu: 'topic', topic: 'topic',
+    standart: 'curriculum_standard', standard: 'curriculum_standard',
+    kurikulum: 'curriculum_standard',
+    'səviyyə': 'difficulty_level', seviyye: 'difficulty_level',
+    level: 'difficulty_level', difficulty: 'difficulty_level',
+    'çətinlik': 'difficulty_level', cetinlik: 'difficulty_level',
+    'keyfiyyət': 'quality_score', keyfiyyet: 'quality_score',
+    quality: 'quality_score', reytinq: 'quality_score', rating: 'quality_score',
+  };
+  const meta: CurriculumMeta = {};
+  for (const t of tags) {
+    const m = t.match(/^([^:]{1,24}):\s*(.+)$/);
+    if (!m) continue;
+    const field = KEYS[m[1].trim().toLowerCase()];
+    const value = m[2].trim();
+    if (!field || !value) continue;
+    if (field === 'grade') meta.grade = normalizeGrade(value);
+    else meta[field] = value;
+  }
+  return meta;
+}
+
+/** Moodle <qtimetadata> sahələrini oxuyur. */
+function extractQtiMetadata(qEl: Element): CurriculumMeta {
+  const meta: CurriculumMeta = {};
+  for (const f of Array.from(qEl.querySelectorAll('qtimetadatafield'))) {
+    const label = f.querySelector('fieldlabel')?.textContent?.trim().toLowerCase() ?? '';
+    const value = f.querySelector('fieldentry')?.textContent?.trim() ?? '';
+    if (!label || !value) continue;
+    if (label.includes('mövzu') || label.includes('topic')) meta.topic = value;
+    else if (label.includes('sinif') || label.includes('grade')) meta.grade = normalizeGrade(value);
+    else if (label.includes('fənn') || label.includes('subject')) meta.subject = value;
+    else if (label.includes('standart') || label.includes('standard')) meta.curriculum_standard = value;
+    else if (label.includes('səviyyə') || label.includes('level')
+             || label.includes('difficulty') || label.includes('çətin')) {
+      meta.difficulty_level = value;
+    }
+  }
+  return meta;
+}
+
+/**
+ * Kateqoriya yolundan metadata:
+ * "$course$/Riyaziyyat/6-cı sinif/Faiz" → { subject, grade, topic }
+ */
+function parseCategoryMeta(path: string): CurriculumMeta {
+  const cleaned = path.replace(/^\$course\$\//, '').replace(/^top\//, '');
+  const segs = cleaned.split('/').map(s => s.trim()).filter(Boolean);
+  if (segs.length === 0) return {};
+  if (segs.length >= 3) {
+    return {
+      subject: segs[0],
+      grade: normalizeGrade(segs[1]),
+      topic: segs[segs.length - 1],
+    };
+  }
+  if (segs.length === 2) return { subject: segs[0], topic: segs[1] };
+  return { topic: segs[0] };
 }
 
 function mapMoodleType(moodleType: string, isSingle: boolean): string {
@@ -110,6 +241,7 @@ export function parseMoodleXML(xmlContent: string): MoodleParseResult {
   const questions: PreviewQuestion[] = [];
   let invalidCount = 0;
   let currentCategory: string | undefined;
+  let currentCategoryMeta: CurriculumMeta = {};
 
   let doc: Document;
   try {
@@ -133,7 +265,10 @@ export function parseMoodleXML(xmlContent: string): MoodleParseResult {
     // ── Category cascade ──────────────────────────────────────────────────────
     if (type === 'category') {
       const rawPath = getText(qEl.querySelector('category'));
-      if (rawPath) currentCategory = parseCategoryPath(rawPath);
+      if (rawPath) {
+        currentCategory = parseCategoryPath(rawPath);
+        currentCategoryMeta = parseCategoryMeta(rawPath);
+      }
       continue;
     }
 
@@ -144,7 +279,9 @@ export function parseMoodleXML(xmlContent: string): MoodleParseResult {
       const questionTextEl = qEl.querySelector('questiontext');
       const rawHtml        = getText(questionTextEl);
       const questionImageUrl = extractImageUrl(rawHtml, fileMap);
-      const questionText     = stripHtml(rawHtml.replace(/@@PLUGINFILE@@\/[^\s"'<>]+/g, ''));
+      const questionText     = normalizeQuestionText(
+        stripHtml(rawHtml.replace(/@@PLUGINFILE@@\/[^\s"'<>]+/g, '')),
+      );
 
       if (!questionText) { invalidCount++; continue; }
 
@@ -157,8 +294,11 @@ export function parseMoodleXML(xmlContent: string): MoodleParseResult {
         stripHtml(getText(qEl.querySelector('correctfeedback'))) ||
         undefined;
 
-      const tagEls = Array.from(qEl.querySelectorAll('tags tag text'));
-      const tags   = tagEls.map(el => el.textContent?.trim() ?? '').filter(Boolean);
+      // Moodle: <tag><text>…</text></tag>; bəzi export-larda <tag>…</tag>
+      const tagEls = Array.from(qEl.querySelectorAll('tags tag'));
+      const tags   = tagEls
+        .map(el => (el.querySelector('text')?.textContent ?? el.textContent ?? '').trim())
+        .filter(Boolean);
 
       // Weight from <defaultgrade>
       const gradeRaw = qEl.querySelector('defaultgrade')?.textContent?.trim() ?? '';
@@ -167,8 +307,16 @@ export function parseMoodleXML(xmlContent: string): MoodleParseResult {
       // First hint
       const hint = stripHtml(getText(qEl.querySelector('hint'))) || undefined;
 
+      // ── Curriculum metadata (kateqoriya < qtimetadata < tags) ────────────
+      const meta: CurriculumMeta = {
+        ...currentCategoryMeta,
+        ...extractQtiMetadata(qEl),
+        ...extractTagMetadata(tags),
+      };
+      const level = normalizeDifficultyLevel(meta.difficulty_level);
+
       // Category cascaded from nearest preceding category question
-      const category = currentCategory;
+      const category = meta.topic ?? currentCategory;
 
       // ── Shared push helper ─────────────────────────────────────────────
       const base = {
@@ -177,6 +325,13 @@ export function parseMoodleXML(xmlContent: string): MoodleParseResult {
         hint,
         weight: weight !== undefined ? weight : undefined,
         question_image_url: questionImageUrl,
+        subject:             meta.subject,
+        grade:               meta.grade,
+        topic:               meta.topic,
+        curriculum_standard: meta.curriculum_standard,
+        difficulty_level:    level,
+        difficulty:          level ? LEVEL_TO_DIFFICULTY[level] : undefined,
+        quality_score:       parseQualityScore(meta.quality_score),
       };
 
       // ── TRUE/FALSE ────────────────────────────────────────────────────────
