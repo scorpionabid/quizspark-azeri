@@ -31,6 +31,7 @@ import {
     X,
     Clock,
     Zap,
+    MessageSquareQuote,
 } from 'lucide-react';
 import { 
     QuestionBankItem, 
