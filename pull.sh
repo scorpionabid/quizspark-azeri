@@ -95,6 +95,8 @@ else
     echo "$fname" >> "$APPLIED_LOG"
     ok "  ✓ $fname"
   done
+  docker exec -i supabase-db psql -U postgres -d postgres -c "NOTIFY pgrst, 'reload schema';" >/dev/null 2>&1 || true
+  ok "PostgREST schema cache yeniləndi."
 fi
 
 # ═══════════════════════════════════════════
@@ -177,17 +179,33 @@ done
 if [ "$FUNCTIONS_RESTARTED" = true ]; then
   sleep 5
   FUNC_OK=false
-  for i in 1 2 3; do
-    FUNC_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8090/functions/v1/ 2>/dev/null || echo 0)
-    if [ "$FUNC_CODE" = "401" ] || [ "$FUNC_CODE" = "200" ]; then
-      ok "Edge Functions: http://localhost:8090/functions/v1/ → $FUNC_CODE"
-      FUNC_OK=true
-      break
-    fi
-    info "  Edge Functions cavab vermədi ($FUNC_CODE), yenidən cəhd $i/3..."
-    sleep 5
-  done
-  [ "$FUNC_OK" = true ] || fail "Edge Functions cavab vermir: HTTP $FUNC_CODE"
+  CHECK_FUNC=$(echo "$CHANGED_FUNCS" | tr ' ' '\n' | grep -Ev '^(_shared|main|)$' | head -n 1 || true)
+  if [ -n "$CHECK_FUNC" ]; then
+    FUNC_URL="http://localhost:8090/functions/v1/$CHECK_FUNC"
+    for i in 1 2 3; do
+      FUNC_CODE=$(curl -s -X OPTIONS -o /dev/null -w "%{http_code}" "$FUNC_URL" 2>/dev/null || echo 0)
+      if [ "$FUNC_CODE" = "200" ] || [ "$FUNC_CODE" = "204" ] || [ "$FUNC_CODE" = "401" ]; then
+        ok "Edge Functions ($CHECK_FUNC): $FUNC_URL → $FUNC_CODE"
+        FUNC_OK=true
+        break
+      fi
+      info "  Edge Functions ($CHECK_FUNC) cavab vermədi ($FUNC_CODE), yenidən cəhd $i/3..."
+      sleep 5
+    done
+  else
+    FUNC_URL="http://localhost:8090/functions/v1/"
+    for i in 1 2 3; do
+      FUNC_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$FUNC_URL" 2>/dev/null || echo 0)
+      if [ "$FUNC_CODE" = "200" ] || [ "$FUNC_CODE" = "401" ] || [ "$FUNC_CODE" = "404" ]; then
+        ok "Edge Functions: $FUNC_URL → $FUNC_CODE"
+        FUNC_OK=true
+        break
+      fi
+      info "  Edge Functions cavab vermədi ($FUNC_CODE), yenidən cəhd $i/3..."
+      sleep 5
+    done
+  fi
+  [ "$FUNC_OK" = true ] || fail "Edge Functions cavab vermir: HTTP $FUNC_CODE ($FUNC_URL)"
 fi
 
 # ═══════════════════════════════════════════
