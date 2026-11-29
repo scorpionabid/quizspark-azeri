@@ -48,10 +48,14 @@ export interface PrintableQuestion {
 interface PrintableAssessmentViewProps {
   quizId?: string | null;
   title: string;
-  assessmentType: 'ksq' | 'bsq' | 'sinaq' | 'quiz';
+  assessmentType: 'msi' | 'ksq' | 'bsq' | 'sinaq' | 'quiz';
   grade: number | string;
   subject: string;
   questions: PrintableQuestion[];
+  initialSchoolName?: string;
+  initialTeacherName?: string;
+  initialExamDate?: string;
+  initialVariant?: 'A' | 'B';
   onClose: () => void;
 }
 
@@ -75,10 +79,16 @@ export function PrintableAssessmentView({
   grade,
   subject,
   questions,
+  initialSchoolName,
+  initialTeacherName,
+  initialExamDate,
+  initialVariant,
   onClose,
 }: PrintableAssessmentViewProps) {
-  const [schoolName, setSchoolName] = useState('Tam Orta Məktəb');
-  const [variant, setVariant] = useState<'A' | 'B'>('A');
+  const [schoolName, setSchoolName] = useState(initialSchoolName || 'Tam Orta Məktəb');
+  const [teacherName, setTeacherName] = useState(initialTeacherName || '');
+  const [examDate, setExamDate] = useState(initialExamDate || '');
+  const [variant, setVariant] = useState<'A' | 'B'>(initialVariant || 'A');
   const [includeAnswerKey, setIncludeAnswerKey] = useState(true);
   const [includeSpecification, setIncludeSpecification] = useState(true);
   const [includeBubbleSheet, setIncludeBubbleSheet] = useState(true);
@@ -116,13 +126,15 @@ export function PrintableAssessmentView({
   }, [questions, variant]);
 
   const typeLabel =
-    assessmentType === 'ksq'
-      ? 'Kiçik Summativ Qiymətləndirmə (KSQ)'
-      : assessmentType === 'bsq'
-        ? 'Böyük Summativ Qiymətləndirmə (BSQ)'
-        : assessmentType === 'sinaq'
-          ? 'Ümumi Sınaq İmtahanı'
-          : 'Qiymətləndirmə Testi';
+    assessmentType === 'msi'
+      ? 'Mövzu Sınaq İmtahanı (MSİ)'
+      : assessmentType === 'ksq'
+        ? 'Kiçik Summativ Qiymətləndirmə (KSQ)'
+        : assessmentType === 'bsq'
+          ? 'Böyük Summativ Qiymətləndirmə (BSQ)'
+          : assessmentType === 'sinaq'
+            ? 'Ümumi Sınaq İmtahanı'
+            : 'Qiymətləndirmə Testi';
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-background">
@@ -135,7 +147,16 @@ export function PrintableAssessmentView({
               <Input
                 value={schoolName}
                 onChange={(e) => setSchoolName(e.target.value)}
-                className="h-8 w-56 text-sm"
+                className="h-8 w-44 text-sm"
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Müəllim</Label>
+              <Input
+                value={teacherName}
+                onChange={(e) => setTeacherName(e.target.value)}
+                placeholder="Müəllimin adı"
+                className="h-8 w-36 text-sm"
               />
             </div>
 
@@ -271,9 +292,15 @@ export function PrintableAssessmentView({
               <span className="font-semibold">Şagirdin Adı, Soyadı:</span>
             </div>
             <div className="border-b border-dotted border-gray-500 pb-1">
-              <span className="font-semibold">Tarix / Bal:</span>
+              <span className="font-semibold">Tarix / Bal:</span>{' '}
+              {examDate ? <span className="text-gray-700">{examDate}</span> : null}
             </div>
           </div>
+          {teacherName && (
+            <div className="text-xs text-gray-700 mt-2">
+              <span className="font-semibold">Müəllim:</span> {teacherName}
+            </div>
+          )}
         </div>
 
         {/* Questions */}

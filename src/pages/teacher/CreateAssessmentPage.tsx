@@ -58,13 +58,24 @@ import {
   PrintableQuestion,
 } from '@/components/quiz/PrintableAssessmentView';
 import { AssessmentSpecificationCard } from '@/components/quiz/AssessmentSpecificationCard';
-import { BankTopicPicker, BankBlueprintMatrix } from '@/components/quiz/BankBlueprintBuilder';
-import { useBankQuestionsForBuilder } from '@/hooks/useQuestionBank';
+import {
+  KsqTopicSelector,
+  BankBlueprintMatrix,
+  CustomRowPlanEditor,
+  SheetHeaderEditor,
+} from '@/components/quiz/BankBlueprintBuilder';
+import {
+  useBankQuestionsForBuilder,
+  useBankCurriculumMeta,
+} from '@/hooks/useQuestionBank';
 import {
   TopicBlueprintSlot,
   BankTopicStats,
+  QuestionRowPlanItem,
   summarizeBankByTopics,
   assembleExamFromBlueprint,
+  assembleExamFromRowPlan,
+  buildDefaultRowPlan,
   findSwapCandidate,
   bankItemToPrintableQuestion,
 } from '@/utils/examBlueprint';
@@ -80,7 +91,7 @@ import { Switch } from '@/components/ui/switch';
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
-type AssessmentType = 'ksq' | 'bsq' | 'sinaq';
+type AssessmentType = 'msi' | 'ksq' | 'bsq' | 'sinaq';
 type SourceMode = 'bank' | 'hybrid' | 'ai';
 
 interface GeneratedRawQuestion {
@@ -381,29 +392,57 @@ export default function CreateAssessmentPage() {
 
   const paramType = searchParams.get('type');
   const initialType: AssessmentType =
-    paramType === 'bsq' ? 'bsq' : paramType === 'sinaq' ? 'sinaq' : 'ksq';
+    paramType === 'msi'
+      ? 'msi'
+      : paramType === 'bsq'
+        ? 'bsq'
+        : paramType === 'sinaq'
+          ? 'sinaq'
+          : 'ksq';
 
   const paramSource = searchParams.get('source');
   const initialSource: SourceMode =
-    paramSource === 'bank' ? 'bank' : paramSource === 'hybrid' ? 'hybrid' : 'bank';
+    paramSource === 'ai' ? 'ai' : paramSource === 'hybrid' ? 'hybrid' : 'bank';
 
   const [assessmentType, setAssessmentType] = useState<AssessmentType>(initialType);
   const [sourceMode, setSourceMode] = useState<SourceMode>(initialSource);
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(paramType || paramSource ? 2 : 1);
 
-  // Step 1: Grade & Subject(s)
-  const [grade, setGrade] = useState<number>(6);
-  const [subject, setSubject] = useState<string>(CORE_SUBJECTS[1]); // Riyaziyyat (for KSQ/BSQ)
+  // Step 1 & 2: Grade(s) & Subject(s)
+  const [selectedGrades, setSelectedGrades] = useState<string[]>(['6']);
+  const grade = selectedGrades.length > 0 ? Number(selectedGrades[0]) || 6 : 6;
+  const [subject, setSubject] = useState<string>(CORE_SUBJECTS[1]); // Riyaziyyat (for MSİ/KSQ/BSQ)
   const [title, setTitle] = useState<string>('');
+
+  // Sheet header metadata ("Vərəqin başlığı")
+  const [schoolName, setSchoolName] = useState<string>('Tam Orta Məktəb');
+  const [teacherName, setTeacherName] = useState<string>(
+    () => (user?.user_metadata?.full_name as string) || ''
+  );
+  const [examDate, setExamDate] = useState<string>(
+    () => new Date().toLocaleDateString('az-AZ')
+  );
+  const [includeVariantB, setIncludeVariantB] = useState<boolean>(false);
 
   // Question Bank Blueprint state (for bank / hybrid modes)
   const [includeUntaggedBank, setIncludeUntaggedBank] = useState<boolean>(false);
   const [blueprintSlots, setBlueprintSlots] = useState<TopicBlueprintSlot[]>([]);
+  const [planMode, setPlanMode] = useState<'topic_matrix' | 'row_plan'>('topic_matrix');
+  const [quickQuestionCount, setQuickQuestionCount] = useState<number>(
+    initialType === 'msi' ? 8 : 12
+  );
+  const [rowPlan, setRowPlan] = useState<QuestionRowPlanItem[]>(() =>
+    buildDefaultRowPlan(initialType === 'msi' ? 8 : 12)
+  );
 
   const isBankBlueprintMode = assessmentType !== 'sinaq' && sourceMode !== 'ai';
+  const { data: curriculumMeta } = useBankCurriculumMeta(
+    undefined,
+    includeUntaggedBank ? undefined : selectedGrades
+  );
   const { data: bankQuestions = [], isLoading: bankLoading } = useBankQuestionsForBuilder(
     includeUntaggedBank ? undefined : subject,
-    includeUntaggedBank ? undefined : `${grade}-ci sinif`,
+    includeUntaggedBank ? undefined : selectedGrades,
     isBankBlueprintMode
   );
 
@@ -414,9 +453,34 @@ export default function CreateAssessmentPage() {
     return map;
   }, [bankTopicStats]);
 
+  const handleToggleGradePill = (gStr: string) => {
+    setSelectedGrades((prev) =>
+      prev.includes(gStr) ? prev.filter((x) => x !== gStr) : [...prev, gStr]
+    );
+    setBlueprintSlots([]);
+  };
+
+  const handleSelectMixedGrades = () => {
+    setSelectedGrades([]);
+    setBlueprintSlots([]);
+  };
+
   const handleToggleBankTopic = (stat: BankTopicStats) => {
     setBlueprintSlots((prev) => {
       const exists = prev.some((s) => s.topic === stat.topic);
+      if (assessmentType === 'msi') {
+        if (exists) return [];
+        return [
+          {
+            topic: stat.topic,
+            count: Math.min(quickQuestionCount, Math.max(1, stat.count)),
+            pointsPerQuestion: Math.max(1, Math.round(stat.avgWeight) || 10),
+            useBankWeight: false,
+            difficultyFilter: 'balanced',
+            questionTypeFilter: 'all',
+          },
+        ];
+      }
       if (exists) return prev.filter((s) => s.topic !== stat.topic);
       return [
         ...prev,
@@ -533,11 +597,16 @@ export default function CreateAssessmentPage() {
 
   const totalSinaqQuestions = sinaqBuckets.reduce((sum, b) => sum + b.questionCount, 0);
 
+  const gradeDisplayLabel =
+    selectedGrades.length === 0
+      ? 'Qarışıq siniflər'
+      : selectedGrades.map((g) => `${g}-ci`).join(', ') + ' sinif';
+
   const effectiveTitle =
     title.trim() ||
     (assessmentType === 'sinaq'
-      ? `${grade}-ci sinif Ümumi Sınaq (${sinaqBuckets.map((b) => b.subject).join(', ')})`
-      : `${grade}-ci sinif ${subject} — ${assessmentType.toUpperCase()}`);
+      ? `${gradeDisplayLabel} Ümumi Sınaq (${sinaqBuckets.map((b) => b.subject).join(', ')})`
+      : `${gradeDisplayLabel} ${subject} — ${assessmentType.toUpperCase()}`);
 
   const effectiveSubjectLabel =
     assessmentType === 'sinaq'
@@ -546,7 +615,11 @@ export default function CreateAssessmentPage() {
 
   const handleTypeChange = (type: AssessmentType) => {
     setAssessmentType(type);
-    setDuration(type === 'sinaq' ? 90 : type === 'bsq' ? 60 : 45);
+    setDuration(type === 'sinaq' ? 90 : type === 'bsq' ? 60 : type === 'msi' ? 25 : 45);
+    if (type === 'msi') {
+      setQuickQuestionCount(8);
+      setRowPlan(buildDefaultRowPlan(8));
+    }
     setSearchParams({ type });
   };
 
@@ -594,67 +667,127 @@ export default function CreateAssessmentPage() {
           return;
         }
 
-        setGenerationStatus('Sual bankından blueprint əsasında suallar yığılır...');
-        const { questions: assembled, shortfalls } = assembleExamFromBlueprint(
-          bankQuestions,
-          blueprintSlots
-        );
+        setGenerationStatus('Sual bankından suallar yığılır...');
+        const selectedTopicNames = blueprintSlots.map((s) => s.topic);
 
-        const finalList: PrintableQuestion[] = [...assembled];
-
-        if (sourceMode === 'hybrid' && shortfalls.length > 0) {
-          for (const sf of shortfalls) {
-            setGenerationStatus(
-              `"${sf.topic}" üzrə çatışmayan ${sf.missingCount} sual AI ilə tamamlanır...`
-            );
-            const { data, error } = await supabase.functions.invoke('generate-quiz', {
-              body: {
-                topic: sf.topic,
-                topics: [sf.topic],
-                subject,
-                grade,
-                assessmentType,
-                difficulty:
-                  sf.difficultyFilter === 'I' || sf.difficultyFilter === 'asan'
-                    ? 'easy'
-                    : sf.difficultyFilter === 'IV' || sf.difficultyFilter === 'çətin'
-                      ? 'hard'
-                      : 'balanced',
-                questionCount: sf.missingCount,
-                questionType:
-                  sf.questionTypeFilter && sf.questionTypeFilter !== 'all'
-                    ? sf.questionTypeFilter
-                    : 'multiple_choice',
-                agentId: 'assessment-expert',
-              },
-            });
-            if (error) throw error;
-            const raw = (data?.questions ?? []) as GeneratedRawQuestion[];
-            const generated = formatGeneratedQuestions(
-              raw,
-              sf.questionTypeFilter && sf.questionTypeFilter !== 'all'
-                ? sf.questionTypeFilter
-                : 'multiple_choice',
-              undefined,
-              sf.pointsPerQuestion
-            ).map((item) => ({ ...item, topic: sf.topic }));
-            finalList.push(...generated);
-          }
-        }
-
-        if (finalList.length === 0) {
-          throw new Error('Seçilmiş mövzu və filtrlərə uyğun sual tapılmadı.');
-        }
-
-        setQuestions(finalList);
-        setStep(4);
-        if (sourceMode === 'bank' && shortfalls.length > 0) {
-          const totalMissing = shortfalls.reduce((s, sf) => s + sf.missingCount, 0);
-          toast.warning(
-            `${finalList.length} sual bankdan yığıldı (${totalMissing} sual çatışmadı — Hibrid rejimdə AI tamamlaya bilər)`
+        if (planMode === 'row_plan') {
+          const { questions: assembled, shortfalls } = assembleExamFromRowPlan(
+            bankQuestions,
+            selectedTopicNames,
+            rowPlan
           );
+          const finalList: PrintableQuestion[] = [...assembled];
+
+          if (sourceMode === 'hybrid' && shortfalls.length > 0) {
+            for (const sf of shortfalls) {
+              setGenerationStatus(
+                `Sual ${sf.rowIndex + 1} (${sf.level} səv.) AI ilə tamamlanır...`
+              );
+              const { data, error } = await supabase.functions.invoke('generate-quiz', {
+                body: {
+                  topic: selectedTopicNames.join(', '),
+                  topics: selectedTopicNames,
+                  subject,
+                  grade,
+                  assessmentType,
+                  difficulty:
+                    sf.level === 'I' ? 'easy' : sf.level === 'IV' ? 'hard' : 'balanced',
+                  questionCount: 1,
+                  questionType:
+                    sf.questionType && sf.questionType !== 'all'
+                      ? sf.questionType
+                      : 'multiple_choice',
+                  agentId: 'assessment-expert',
+                },
+              });
+              if (error) throw error;
+              const raw = (data?.questions ?? []) as GeneratedRawQuestion[];
+              const generated = formatGeneratedQuestions(
+                raw,
+                sf.questionType && sf.questionType !== 'all'
+                  ? sf.questionType
+                  : 'multiple_choice',
+                undefined,
+                sf.points
+              ).map((item) => ({ ...item, level: sf.level, topic: selectedTopicNames[0] }));
+              finalList.push(...generated);
+            }
+          }
+
+          if (finalList.length === 0) {
+            throw new Error('Seçilmiş mövzular üzrə sual tapılmadı.');
+          }
+          setQuestions(finalList);
+          setStep(4);
+          if (sourceMode === 'bank' && shortfalls.length > 0) {
+            toast.warning(
+              `${finalList.length} sual bankdan yığıldı (${shortfalls.length} sual çatışmadı — Hibrid rejimdə AI tamamlaya bilər)`
+            );
+          } else {
+            toast.success(`${finalList.length} suallıq ${assessmentType.toUpperCase()} hazırdır!`);
+          }
         } else {
-          toast.success(`${finalList.length} suallıq ${assessmentType.toUpperCase()} hazırdır!`);
+          const { questions: assembled, shortfalls } = assembleExamFromBlueprint(
+            bankQuestions,
+            blueprintSlots
+          );
+
+          const finalList: PrintableQuestion[] = [...assembled];
+
+          if (sourceMode === 'hybrid' && shortfalls.length > 0) {
+            for (const sf of shortfalls) {
+              setGenerationStatus(
+                `"${sf.topic}" üzrə çatışmayan ${sf.missingCount} sual AI ilə tamamlanır...`
+              );
+              const { data, error } = await supabase.functions.invoke('generate-quiz', {
+                body: {
+                  topic: sf.topic,
+                  topics: [sf.topic],
+                  subject,
+                  grade,
+                  assessmentType,
+                  difficulty:
+                    sf.difficultyFilter === 'I' || sf.difficultyFilter === 'asan'
+                      ? 'easy'
+                      : sf.difficultyFilter === 'IV' || sf.difficultyFilter === 'çətin'
+                        ? 'hard'
+                        : 'balanced',
+                  questionCount: sf.missingCount,
+                  questionType:
+                    sf.questionTypeFilter && sf.questionTypeFilter !== 'all'
+                      ? sf.questionTypeFilter
+                      : 'multiple_choice',
+                  agentId: 'assessment-expert',
+                },
+              });
+              if (error) throw error;
+              const raw = (data?.questions ?? []) as GeneratedRawQuestion[];
+              const generated = formatGeneratedQuestions(
+                raw,
+                sf.questionTypeFilter && sf.questionTypeFilter !== 'all'
+                  ? sf.questionTypeFilter
+                  : 'multiple_choice',
+                undefined,
+                sf.pointsPerQuestion
+              ).map((item) => ({ ...item, topic: sf.topic }));
+              finalList.push(...generated);
+            }
+          }
+
+          if (finalList.length === 0) {
+            throw new Error('Seçilmiş mövzu və filtrlərə uyğun sual tapılmadı.');
+          }
+
+          setQuestions(finalList);
+          setStep(4);
+          if (sourceMode === 'bank' && shortfalls.length > 0) {
+            const totalMissing = shortfalls.reduce((s, sf) => s + sf.missingCount, 0);
+            toast.warning(
+              `${finalList.length} sual bankdan yığıldı (${totalMissing} sual çatışmadı — Hibrid rejimdə AI tamamlaya bilər)`
+            );
+          } else {
+            toast.success(`${finalList.length} suallıq ${assessmentType.toUpperCase()} hazırdır!`);
+          }
         }
       } else if (assessmentType === 'sinaq') {
         const allGenerated: PrintableQuestion[] = [];
@@ -885,254 +1018,267 @@ export default function CreateAssessmentPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-hero p-4 sm:p-6 lg:p-8">
-      <div className="w-full space-y-6">
-        {/* Header */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="min-h-screen bg-academic-paper/60 dark:bg-background p-4 sm:p-6 lg:p-8">
+      <div className="mx-auto max-w-6xl space-y-6">
+        {/* Academic Page Header */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="font-display text-3xl font-bold text-foreground flex items-center gap-2">
-              <FileCheck2 className="h-7 w-7 text-primary" />
-              {assessmentType === 'ksq'
-                ? 'KSQ Yarat'
-                : assessmentType === 'bsq'
-                  ? 'BSQ Yarat'
-                  : 'Ümumi Sınaq İmtahanı'}
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-academic-ink">
+              Yeni imtahan
             </h1>
-            <p className="text-muted-foreground mt-1">
-              {assessmentType === 'sinaq'
-                ? '3–4 fənn və mövzular seçin — sistem vahid sınaq imtahanı hazırlasın.'
-                : 'Sinif, fənn və mövzuları seçin — sistem sualları avtomatik hazırlasın.'}
-            </p>
+            <div className="mt-1 h-0.5 w-24 rounded-full bg-[#c23b2e]/80" />
           </div>
-
-          <div className="flex flex-wrap rounded-xl bg-muted/60 p-1 gap-1">
-            <Button
-              size="sm"
-              variant={assessmentType === 'ksq' ? 'default' : 'ghost'}
-              onClick={() => handleTypeChange('ksq')}
-            >
-              KSQ
-            </Button>
-            <Button
-              size="sm"
-              variant={assessmentType === 'bsq' ? 'default' : 'ghost'}
-              onClick={() => handleTypeChange('bsq')}
-            >
-              BSQ
-            </Button>
-            <Button
-              size="sm"
-              variant={assessmentType === 'sinaq' ? 'default' : 'ghost'}
-              onClick={() => handleTypeChange('sinaq')}
-            >
-              Sınaq (3–4 Fənn)
-            </Button>
-          </div>
+          <p className="text-xs text-muted-foreground">
+            {assessmentType === 'msi'
+              ? 'Mövzu Sınaq İmtahanı (MSİ)'
+              : assessmentType === 'ksq'
+                ? 'Kiçik Summativ Qiymətləndirmə (KSQ)'
+                : assessmentType === 'bsq'
+                  ? 'Böyük Summativ Qiymətləndirmə (BSQ)'
+                  : 'Ümumi Sınaq İmtahanı'}
+          </p>
         </div>
 
-        {/* Step Indicator */}
-        <div className="grid grid-cols-4 gap-2">
+        {/* KSQ.AZ Style 4-Step Horizontal Stepper */}
+        <div className="grid grid-cols-4 overflow-hidden rounded-xl border border-academic-line bg-card">
           {[
-            { num: 1, label: assessmentType === 'sinaq' ? '1. Sinif & Fənlər' : '1. Sinif & Fənn' },
-            { num: 2, label: '2. Mövzular' },
-            { num: 3, label: '3. Parametrlər' },
-            { num: 4, label: '4. Nəticə & Çap' },
-          ].map((s) => (
-            <button
-              key={s.num}
-              type="button"
-              onClick={() => (s.num < 4 || questions.length > 0) && setStep(s.num as 1 | 2 | 3 | 4)}
-              className={`rounded-xl border px-3 py-2.5 text-xs sm:text-sm font-medium transition-all text-left ${
-                step === s.num
-                  ? 'border-primary bg-primary/15 text-primary'
-                  : 'border-border/50 bg-gradient-card text-muted-foreground'
-              }`}
-            >
-              {s.label}
-            </button>
-          ))}
+            { num: 1, label: 'Növ' },
+            { num: 2, label: 'Mövzu' },
+            { num: 3, label: 'Suallar' },
+            { num: 4, label: 'Hazırdır' },
+          ].map((s) => {
+            const isCurrent = step === s.num;
+            const isCompleted = step > s.num;
+            const canClick = s.num < 4 || questions.length > 0;
+            return (
+              <button
+                key={s.num}
+                type="button"
+                disabled={!canClick}
+                onClick={() => canClick && setStep(s.num as 1 | 2 | 3 | 4)}
+                className={`flex items-center gap-2 px-3 sm:px-4 py-3 text-xs sm:text-sm font-semibold border-r last:border-r-0 border-academic-line transition-colors text-left ${
+                  isCurrent
+                    ? 'bg-academic-accent text-white'
+                    : isCompleted
+                      ? 'bg-academic-soft/50 text-academic-ink hover:bg-academic-soft'
+                      : 'bg-card text-muted-foreground hover:bg-academic-surface/60 disabled:opacity-60'
+                }`}
+              >
+                <span
+                  className={`inline-flex h-5 w-5 items-center justify-center rounded text-[11px] font-bold tabular-nums shrink-0 ${
+                    isCurrent
+                      ? 'bg-white text-academic-accent'
+                      : isCompleted
+                        ? 'bg-academic-accent text-white'
+                        : 'bg-academic-soft text-academic-ink'
+                  }`}
+                >
+                  {isCompleted ? '✓' : s.num}
+                </span>
+                <span className="truncate">{s.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Step 1: Grade & Subject(s) */}
+        {/* Step 1: Exam Type Selection (MSİ / KSQ / BSQ / Sınaq) */}
         {step === 1 && (
-          <div className="rounded-2xl bg-gradient-card border border-border/50 p-6 space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <Label className="mb-2 block">Qiymətləndirmə Başlığı (istəyə bağlı)</Label>
-                <Input
-                  placeholder={effectiveTitle}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-              </div>
-              <div>
-                <Label className="mb-2 block">Sinif seçin *</Label>
-                <Select
-                  value={String(grade)}
-                  onValueChange={(v) => {
-                    setGrade(Number(v));
-                    setBlueprintSlots([]);
-                  }}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SCHOOL_GRADES.map((g) => (
-                      <SelectItem key={g} value={String(g)}>
-                        {g}-ci sinif
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            {assessmentType !== 'sinaq' && (
-              <div className="space-y-2">
-                <Label className="block">Sual Mənbəyi *</Label>
-                <div className="grid gap-2.5 sm:grid-cols-3">
-                  {(
-                    [
-                      {
-                        id: 'bank',
-                        title: 'Sual Bankından',
-                        desc: 'Öz bazanızdakı suallardan mövzu, standart və bal matrisi ilə yığın',
-                        icon: <Database className="h-4 w-4 text-academic-accent" />,
-                      },
-                      {
-                        id: 'hybrid',
-                        title: 'Hibrid (Baza + AI)',
-                        desc: 'Əvvəl Sual Bankından götürür, çatışmayan sualları AI tamamlayır',
-                        icon: <Layers className="h-4 w-4 text-academic-accent" />,
-                      },
-                      {
-                        id: 'ai',
-                        title: 'Yalnız AI Generasiya',
-                        desc: 'Dərslik və kurikulum mövzularına əsasən AI ilə yeni suallar yarat',
-                        icon: <Sparkles className="h-4 w-4 text-academic-accent" />,
-                      },
-                    ] as const
-                  ).map((opt) => {
-                    const active = sourceMode === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setSourceMode(opt.id)}
-                        className={`rounded-xl border p-3 text-left transition-colors space-y-1 ${
-                          active
-                            ? 'border-academic-accent bg-academic-soft/60 ring-1 ring-academic-accent/30'
-                            : 'border-academic-line bg-card hover:border-academic-accent/60'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 font-semibold text-sm text-foreground">
-                          {opt.icon}
-                          <span>{opt.title}</span>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Əvvəlcə imtahanın növünü seçin. Sonra sinfi, fənni və mövzuları seçəcəksiniz.
+            </p>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {(
+                [
+                  {
+                    type: 'msi' as const,
+                    code: 'MSİ',
+                    tag: '1 MÖVZU',
+                    title: 'Mövzu sınaq imtahanı',
+                    desc: 'Bir mövzu üzrə qısa sınaq: şagird mövzunu necə mənimsəyib. 4, 8, 12 və ya 16 sual.',
+                    footer: 'Sual bankından və ya AI ilə dərhal yığ',
+                  },
+                  {
+                    type: 'ksq' as const,
+                    code: 'KSQ',
+                    tag: 'BÖLMƏ',
+                    title: 'Kiçik summativ qiymətləndirmə',
+                    desc: 'Bölmə və ya fəsil üzrə. Bir neçə mövzu seçirsiniz. 4–32 sual, 100 bal.',
+                    footer: 'Mövzu-bal matrisi və ya öz planınla',
+                  },
+                  {
+                    type: 'bsq' as const,
+                    code: 'BSQ',
+                    tag: 'YARIMİL',
+                    title: 'Böyük summativ qiymətləndirmə',
+                    desc: 'Yarımil üzrə, rəsmi başlıqla və spesifikasiya cədvəli ilə. 4–32 sual, 100 bal.',
+                    footer: 'A/B variantları və QR optik kartla',
+                  },
+                  {
+                    type: 'sinaq' as const,
+                    code: 'SINAQ',
+                    tag: 'ÇOXFƏNNLİ',
+                    title: 'Ümumi Sınaq İmtahanı',
+                    desc: '3–6 fənn üzrə kompleks imtahan. Hər fənn üçün ayrıca sual sayı və mövzular.',
+                    footer: 'Fənlər üzrə vahid imtahan vərəqi',
+                  },
+                ] as const
+              ).map((card) => {
+                const active = assessmentType === card.type;
+                return (
+                  <button
+                    key={card.type}
+                    type="button"
+                    onClick={() => {
+                      handleTypeChange(card.type);
+                      setStep(2);
+                    }}
+                    className={`group academic-card p-5 text-left flex flex-col justify-between transition-all hover:border-academic-accent ${
+                      active ? 'border-academic-accent ring-1 ring-academic-accent/30' : ''
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="font-display text-3xl font-extrabold tracking-tight text-academic-accent block">
+                            {card.code}
+                          </span>
+                          <div className="mt-1 h-0.5 w-14 rounded-full bg-[#c23b2e]/75" />
                         </div>
-                        <p className="text-xs text-muted-foreground leading-snug">{opt.desc}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {assessmentType === 'sinaq' ? (
-              <div className="space-y-3">
-                <Label className="block">
-                  Sınaq Fənlərini Seçin (seçilən: {sinaqBuckets.length} fənn, cəmi {totalSinaqQuestions} sual)
-                </Label>
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {ALL_SCHOOL_SUBJECTS.map((subj) => {
-                    const bucket = sinaqBuckets.find((b) => b.subject === subj);
-                    return (
-                      <div
-                        key={subj}
-                        className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
-                          bucket ? 'border-primary bg-primary/10' : 'border-border/50'
-                        }`}
-                      >
-                        <label className="flex items-center gap-2 cursor-pointer flex-1">
-                          <Checkbox
-                            checked={Boolean(bucket)}
-                            onCheckedChange={() => toggleSinaqSubject(subj)}
-                          />
-                          <span className="text-sm font-medium">{subj}</span>
-                        </label>
-                        {bucket && (
-                          <Input
-                            type="number"
-                            min={3}
-                            max={30}
-                            value={bucket.questionCount}
-                            onChange={(e) =>
-                              updateBucket(subj, (b) => ({
-                                ...b,
-                                questionCount: Math.max(1, Math.min(30, Number(e.target.value) || 5)),
-                              }))
-                            }
-                            className="h-7 w-16 text-xs text-center"
-                            title="Sual sayı"
-                          />
-                        )}
+                        <span className="rounded-md bg-academic-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-academic-accent">
+                          {card.tag}
+                        </span>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <div>
-                <Label className="mb-2 block">Fənn seçin *</Label>
-                <Select
-                  value={subject}
-                  onValueChange={(v) => {
-                    setSubject(v);
-                    setSelectedTopicIds([]);
-                    setBlueprintSlots([]);
-                  }}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {CORE_SUBJECTS.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {s} (Əsas fənn)
-                      </SelectItem>
-                    ))}
-                    {OTHER_SUBJECTS.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {s}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
 
-            <div className="flex justify-end">
-              <Button variant="game" onClick={() => setStep(2)} className="gap-2">
-                Növbəti: Mövzular <ArrowRight className="h-4 w-4" />
-              </Button>
+                      <h2 className="font-display text-base font-bold text-academic-ink">
+                        {card.title}
+                      </h2>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        {card.desc}
+                      </p>
+                    </div>
+
+                    <div className="mt-5 pt-3 border-t border-dashed border-academic-line flex items-center justify-between text-xs font-medium text-muted-foreground group-hover:text-academic-accent">
+                      <span>{card.footer}</span>
+                      <ArrowRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5" />
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
 
-        {/* Step 2: Topics & Textbook */}
+        {/* Step 2: Topics & Subject & Grade(s) */}
         {step === 2 && (
-          <div className="rounded-2xl bg-gradient-card border border-border/50 p-6 space-y-5">
+          <div className="space-y-4">
+            {/* Selected Exam Type Summary Strip */}
+            <div className="academic-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  İmtahanın növü
+                </span>
+                <span className="rounded bg-academic-accent px-2 py-0.5 font-bold text-white uppercase">
+                  {assessmentType}
+                </span>
+                <span className="font-semibold text-academic-ink">
+                  {assessmentType === 'msi'
+                    ? 'Mövzu sınaq imtahanı'
+                    : assessmentType === 'ksq'
+                      ? 'Kiçik summativ qiymətləndirmə'
+                      : assessmentType === 'bsq'
+                        ? 'Böyük summativ qiymətləndirmə'
+                        : 'Ümumi Sınaq İmtahanı'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="font-semibold text-academic-accent hover:underline"
+              >
+                Dəyiş
+              </button>
+            </div>
+
             {assessmentType === 'sinaq' ? (
-              <div className="space-y-4">
-                <p className="text-sm text-muted-foreground">
-                  Hər fənn üçün imtahana düşəcək mövzuları seçin (boş buraxılan fənlərdə sinif üzrə ümumi suallar hazırlanacaq):
-                </p>
+              <div className="academic-card p-5 space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label className="mb-2 block text-xs">Sinif seçin *</Label>
+                    <Select
+                      value={String(grade)}
+                      onValueChange={(v) => setSelectedGrades([v])}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SCHOOL_GRADES.map((g) => (
+                          <SelectItem key={g} value={String(g)}>
+                            {g}-ci sinif
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="mb-2 block text-xs">Başlıq (istəyə bağlı)</Label>
+                    <Input
+                      placeholder={effectiveTitle}
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="block text-xs">
+                    Sınaq Fənlərini Seçin ({sinaqBuckets.length} fənn, cəmi {totalSinaqQuestions} sual)
+                  </Label>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {ALL_SCHOOL_SUBJECTS.map((subj) => {
+                      const bucket = sinaqBuckets.find((b) => b.subject === subj);
+                      return (
+                        <div
+                          key={subj}
+                          className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
+                            bucket ? 'border-academic-accent bg-academic-soft/50' : 'border-academic-line'
+                          }`}
+                        >
+                          <label className="flex items-center gap-2 cursor-pointer flex-1">
+                            <Checkbox
+                              checked={Boolean(bucket)}
+                              onCheckedChange={() => toggleSinaqSubject(subj)}
+                            />
+                            <span className="text-sm font-medium">{subj}</span>
+                          </label>
+                          {bucket && (
+                            <Input
+                              type="number"
+                              min={3}
+                              max={30}
+                              value={bucket.questionCount}
+                              onChange={(e) =>
+                                updateBucket(subj, (b) => ({
+                                  ...b,
+                                  questionCount: Math.max(1, Math.min(30, Number(e.target.value) || 5)),
+                                }))
+                              }
+                              className="h-7 w-16 text-xs text-center tabular-nums"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {sinaqBuckets.map((bucket) => (
                   <SubjectTopicSelectorPanel
                     key={bucket.subject}
                     grade={grade}
                     subject={bucket.subject}
-                    assessmentType={assessmentType}
+                    assessmentType={assessmentType === 'sinaq' ? 'sinaq' : 'ksq'}
                     selectedTopicIds={bucket.selectedTopicIds}
                     customTopics={bucket.customTopics}
                     onToggleTopicId={(id) =>
@@ -1159,9 +1305,17 @@ export default function CreateAssessmentPage() {
                 ))}
               </div>
             ) : isBankBlueprintMode ? (
-              <BankTopicPicker
+              <KsqTopicSelector
+                assessmentType={assessmentType}
                 subject={subject}
-                grade={grade}
+                onSelectSubject={(s) => {
+                  setSubject(s);
+                  setBlueprintSlots([]);
+                }}
+                subjectCounts={curriculumMeta?.subjectCounts ?? {}}
+                selectedGrades={selectedGrades}
+                onToggleGrade={handleToggleGradePill}
+                onSelectMixedGrades={handleSelectMixedGrades}
                 topicStats={bankTopicStats}
                 isLoading={bankLoading}
                 includeUntagged={includeUntaggedBank}
@@ -1171,241 +1325,526 @@ export default function CreateAssessmentPage() {
                 onSelectAllTopics={handleSelectAllBankTopics}
               />
             ) : (
-              <SubjectTopicSelectorPanel
-                grade={grade}
-                subject={subject}
-                assessmentType={assessmentType}
-                selectedTopicIds={selectedTopicIds}
-                customTopics={customTopics}
-                onToggleTopicId={(id) =>
-                  setSelectedTopicIds((prev) =>
-                    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-                  )
-                }
-                onAddCustomTopic={(topic) => setCustomTopics((prev) => [...prev, topic])}
-                onRemoveCustomTopic={(idx) =>
-                  setCustomTopics((prev) => prev.filter((_, i) => i !== idx))
-                }
-              />
+              <div className="academic-card p-5 space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label className="mb-2 block text-xs">Sinif</Label>
+                    <Select value={String(grade)} onValueChange={(v) => setSelectedGrades([v])}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {SCHOOL_GRADES.map((g) => (
+                          <SelectItem key={g} value={String(g)}>{g}-ci sinif</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="mb-2 block text-xs">Fənn</Label>
+                    <Select value={subject} onValueChange={setSubject}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {ALL_SCHOOL_SUBJECTS.map((s) => (
+                          <SelectItem key={s} value={s}>{s}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <SubjectTopicSelectorPanel
+                  grade={grade}
+                  subject={subject}
+                  assessmentType={assessmentType === 'bsq' ? 'bsq' : 'ksq'}
+                  selectedTopicIds={selectedTopicIds}
+                  customTopics={customTopics}
+                  onToggleTopicId={(id) =>
+                    setSelectedTopicIds((prev) =>
+                      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                    )
+                  }
+                  onAddCustomTopic={(topic) => setCustomTopics((prev) => [...prev, topic])}
+                  onRemoveCustomTopic={(idx) =>
+                    setCustomTopics((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                />
+              </div>
             )}
 
-            <div className="flex justify-between">
-              <Button variant="outline" onClick={() => setStep(1)} className="gap-2">
+            <div className="flex items-center justify-between pt-2">
+              <Button variant="outline" onClick={() => setStep(1)} className="gap-2 rounded-xl">
                 <ArrowLeft className="h-4 w-4" /> Geri
               </Button>
-              <Button variant="game" onClick={() => setStep(3)} className="gap-2">
-                Növbəti: Parametrlər <ArrowRight className="h-4 w-4" />
-              </Button>
+              <div className="flex items-center gap-3">
+                {isBankBlueprintMode && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {blueprintSlots.length > 0
+                      ? `${blueprintSlots.length} mövzu seçildi`
+                      : 'Ən azı 1 mövzu seçin'}
+                  </span>
+                )}
+                <Button
+                  onClick={() => setStep(3)}
+                  disabled={isBankBlueprintMode && blueprintSlots.length === 0}
+                  className="gap-2 rounded-xl bg-academic-accent text-white hover:bg-academic-accent-deep"
+                >
+                  Davam et <ArrowRight className="h-4 w-4" />
+                </Button>
+              </div>
             </div>
           </div>
         )}
 
-        {/* Step 3: Question Parameters */}
+        {/* Step 3: Source, Plan & Summary Sidebar */}
         {step === 3 && (
-          <div className="rounded-2xl bg-gradient-card border border-border/50 p-6 space-y-6">
-            {assessmentType === 'sinaq' ? (
-              <div className="rounded-xl bg-muted/40 p-4 text-sm">
-                <p className="font-medium mb-2">Fənlər üzrə sual bölgüsü (Cəmi: {totalSinaqQuestions} sual):</p>
-                <div className="flex flex-wrap gap-2">
-                  {sinaqBuckets.map((b) => (
-                    <Badge key={b.subject} variant="secondary">
-                      {b.subject}: {b.questionCount} sual
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-            ) : isBankBlueprintMode ? (
-              <BankBlueprintMatrix
-                sourceMode={sourceMode === 'hybrid' ? 'hybrid' : 'bank'}
-                slots={blueprintSlots}
-                topicStatsMap={bankTopicStatsMap}
-                onUpdateSlot={handleUpdateBlueprintSlot}
-                onRemoveSlot={handleRemoveBlueprintSlot}
-                onNormalizeBlueprintTo100={handleNormalizeBlueprintTo100}
-              />
-            ) : (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between rounded-xl border border-border/50 bg-muted/30 p-3">
-                  <div>
-                    <p className="text-sm font-medium">Qarışıq Sual Tipləri (Konstruktor)</p>
-                    <p className="text-xs text-muted-foreground">
-                      Məsələn: 5 qapalı + 3 açıq sual və hər birinin öz balı
-                    </p>
-                  </div>
-                  <Switch checked={useMixedTypes} onCheckedChange={setUseMixedTypes} />
-                </div>
-
-                {useMixedTypes ? (
-                  <div className="space-y-2.5 rounded-xl border border-border/50 p-4">
-                    <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
-                      <span>Sual Tipi</span>
-                      <span>Say × Bal = Cəm</span>
-                    </div>
-                    {mixedAllocations.map((alloc) => (
-                      <div key={alloc.type} className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-medium min-w-[170px]">{alloc.label}</span>
-                        <div className="flex items-center gap-2">
-                          <Input
-                            type="number"
-                            min={0}
-                            max={40}
-                            value={alloc.count}
-                            onChange={(e) =>
-                              setMixedAllocations((prev) =>
-                                prev.map((a) =>
-                                  a.type === alloc.type
-                                    ? { ...a, count: Math.max(0, Math.min(40, Number(e.target.value) || 0)) }
-                                    : a
-                                )
-                              )
-                            }
-                            className="h-8 w-16 text-center text-xs"
-                          />
-                          <span className="text-xs text-muted-foreground">×</span>
-                          <Input
-                            type="number"
-                            min={1}
-                            max={100}
-                            value={alloc.pointsPerQuestion}
-                            onChange={(e) =>
-                              setMixedAllocations((prev) =>
-                                prev.map((a) =>
-                                  a.type === alloc.type
-                                    ? { ...a, pointsPerQuestion: Math.max(1, Math.min(100, Number(e.target.value) || 1)) }
-                                    : a
-                                )
-                              )
-                            }
-                            className="h-8 w-16 text-center text-xs"
-                          />
-                          <span className="text-xs text-muted-foreground w-16 text-right">
-                            = {alloc.count * alloc.pointsPerQuestion} bal
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                    <div className="pt-2 border-t border-border/40 flex items-center justify-between text-sm font-semibold">
-                      <span>Cəmi: {mixedTotalCount} sual</span>
-                      <span className={mixedTotalPoints === 100 ? 'text-emerald-500' : 'text-primary'}>
-                        {mixedTotalPoints} bal
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div>
-                    <Label className="mb-2 block">Sual sayı *</Label>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {PRESET_COUNTS.map((cnt) => (
-                        <Button
-                          key={cnt}
-                          type="button"
-                          variant={!customCount && questionCount === cnt ? 'default' : 'outline'}
-                          onClick={() => {
-                            setQuestionCount(cnt);
-                            setCustomCount('');
-                          }}
-                        >
-                          {cnt} sual
-                        </Button>
-                      ))}
-                      <Input
-                        type="number"
-                        min={1}
-                        max={50}
-                        placeholder="Fərdi say..."
-                        value={customCount}
-                        onChange={(e) => setCustomCount(e.target.value)}
-                        className="w-32"
-                      />
-                    </div>
-                  </div>
+          <div className="space-y-4">
+            {/* Breadcrumb Context Strip */}
+            <div className="academic-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded bg-academic-accent px-2 py-0.5 font-bold text-white uppercase">
+                  {assessmentType}
+                </span>
+                <span className="font-semibold text-academic-ink">
+                  {effectiveSubjectLabel} · {gradeDisplayLabel}
+                </span>
+                {isBankBlueprintMode && (
+                  <span className="text-muted-foreground tabular-nums">
+                    ▶ Seçilmiş mövzular: {blueprintSlots.length}
+                  </span>
                 )}
               </div>
-            )}
-
-            <div className="grid gap-4 sm:grid-cols-3">
-              {!isBankBlueprintMode && (!useMixedTypes || assessmentType === 'sinaq') && (
-                <div>
-                  <Label className="mb-2 block">Sual tipi</Label>
-                  <Select value={questionType} onValueChange={setQuestionType}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {QUESTION_TYPES.map((qt) => (
-                        <SelectItem key={qt.value} value={qt.value}>
-                          {qt.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-
-              {!isBankBlueprintMode && (
-                <div>
-                  <Label className="mb-2 block">Çətinlik səviyyəsi</Label>
-                  <Select value={difficulty} onValueChange={setDifficulty}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="balanced">KSQ/BSQ Standartı (Balanslı)</SelectItem>
-                      <SelectItem value="easy">Asan</SelectItem>
-                      <SelectItem value="medium">Orta</SelectItem>
-                      <SelectItem value="hard">Çətin</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-
-              <div>
-                <Label className="mb-2 block">Müddət (dəqiqə)</Label>
-                <Input
-                  type="number"
-                  min={5}
-                  max={240}
-                  value={duration}
-                  onChange={(e) => setDuration(Number(e.target.value) || 45)}
-                />
-              </div>
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                className="font-semibold text-academic-accent hover:underline"
+              >
+                Dəyiş
+              </button>
             </div>
 
-            <div className="flex justify-between">
-              <Button variant="outline" onClick={() => setStep(2)} className="gap-2">
-                <ArrowLeft className="h-4 w-4" /> Geri
-              </Button>
-              <Button
-                variant="game"
-                onClick={handleGenerate}
-                disabled={isGenerating || (isBankBlueprintMode && blueprintTotalCount === 0)}
-                className="gap-2"
-              >
-                {isGenerating ? (
+            <div className="grid gap-6 lg:grid-cols-[1fr_320px] items-start">
+              {/* Left Column: Source, Count, Blueprint/Plan, Header */}
+              <div className="space-y-4">
+                {assessmentType !== 'sinaq' && (
+                  <div className="space-y-2">
+                    <h2 className="font-display text-base font-bold text-academic-ink">
+                      Suallar haradan olsun?
+                    </h2>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      {(
+                        [
+                          {
+                            id: 'bank',
+                            title: 'Hazır suallar',
+                            badge: 'SUAL BANKI',
+                            desc: 'Öz Sual Bankınızdakı hazır suallardan dərhal yığılır.',
+                            icon: <Database className="h-4 w-4 text-academic-accent" />,
+                          },
+                          {
+                            id: 'hybrid',
+                            title: 'Hibrid (Baza + AI)',
+                            badge: 'TÖVSİYƏ',
+                            desc: 'Əvvəl bankdan götürür, çatışmayan sualları AI tamamlayır.',
+                            icon: <Layers className="h-4 w-4 text-academic-accent" />,
+                          },
+                          {
+                            id: 'ai',
+                            title: 'Yeni suallar',
+                            badge: 'AI İLƏ',
+                            desc: 'Süni intellekt seçdiyiniz mövzulardan yeni suallar yazır.',
+                            icon: <Sparkles className="h-4 w-4 text-academic-accent" />,
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const active = sourceMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSourceMode(opt.id)}
+                            className={`rounded-2xl border p-4 text-left transition-all space-y-2 ${
+                              active
+                                ? 'border-academic-accent bg-academic-soft/50 ring-1 ring-academic-accent/40'
+                                : 'border-academic-line bg-card hover:border-academic-accent/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-academic-ink">
+                                {opt.icon}
+                                {opt.title}
+                              </span>
+                              <span className="rounded bg-academic-soft px-1.5 py-0.5 text-[10px] font-bold text-academic-accent">
+                                {opt.badge}
+                              </span>
+                            </div>
+                            <p className="text-xs text-muted-foreground leading-relaxed">{opt.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {isBankBlueprintMode ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    {generationStatus || 'Suallar hazırlanır...'}
-                  </>
-                ) : isBankBlueprintMode ? (
-                  <>
-                    {sourceMode === 'hybrid' ? (
-                      <Layers className="h-4 w-4" />
+                    {/* Quick Count + Mode Switcher + B Variant */}
+                    <div className="academic-card p-4 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-academic-ink mr-1">
+                            Neçə sual olsun?
+                          </span>
+                          {[4, 8, 12, 16, 20].map((cnt) => (
+                            <button
+                              key={cnt}
+                              type="button"
+                              onClick={() => {
+                                setQuickQuestionCount(cnt);
+                                setRowPlan(buildDefaultRowPlan(cnt));
+                                // Distribute count proportionally across selected topic slots
+                                if (blueprintSlots.length > 0) {
+                                  const perTopic = Math.max(1, Math.floor(cnt / blueprintSlots.length));
+                                  let rem = cnt - perTopic * blueprintSlots.length;
+                                  setBlueprintSlots((prev) =>
+                                    prev.map((slot) => {
+                                      const extra = rem > 0 ? 1 : 0;
+                                      if (rem > 0) rem--;
+                                      return { ...slot, count: Math.max(1, perTopic + extra) };
+                                    })
+                                  );
+                                }
+                              }}
+                              className={`h-9 min-w-[44px] px-3 rounded-lg text-sm font-bold border tabular-nums transition-colors ${
+                                (planMode === 'row_plan' ? rowPlan.length : blueprintTotalCount) === cnt
+                                  ? 'bg-academic-accent text-white border-academic-accent'
+                                  : 'bg-card border-academic-line text-foreground hover:border-academic-accent'
+                              }`}
+                            >
+                              {cnt}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex rounded-lg border border-academic-line p-0.5 bg-academic-surface text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setPlanMode('topic_matrix')}
+                            className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                              planMode === 'topic_matrix'
+                                ? 'bg-card text-academic-ink shadow-xs'
+                                : 'text-muted-foreground'
+                            }`}
+                          >
+                            Mövzu-Bal Matrisi
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPlanMode('row_plan')}
+                            className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                              planMode === 'row_plan'
+                                ? 'bg-card text-academic-ink shadow-xs'
+                                : 'text-muted-foreground'
+                            }`}
+                          >
+                            Sətir Planı (1–N)
+                          </button>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        Səviyyələr üzrə standart: I 20 · II 30 · III 30 · IV 20 bal
+                      </p>
+
+                      <label className="flex items-start gap-2.5 pt-2 border-t border-academic-line/70 cursor-pointer">
+                        <Checkbox
+                          checked={includeVariantB}
+                          onCheckedChange={(c) => setIncludeVariantB(Boolean(c))}
+                          className="mt-0.5"
+                        />
+                        <div className="text-xs">
+                          <span className="font-semibold text-foreground block">B variantı</span>
+                          <span className="text-muted-foreground">
+                            Çap zamanı yanaşı oturan şagirdlər üçün qarışdırılmış paralel B variantı aktivləşir.
+                          </span>
+                        </div>
+                      </label>
+                    </div>
+
+                    {planMode === 'topic_matrix' ? (
+                      <BankBlueprintMatrix
+                        sourceMode={sourceMode === 'hybrid' ? 'hybrid' : 'bank'}
+                        slots={blueprintSlots}
+                        topicStatsMap={bankTopicStatsMap}
+                        onUpdateSlot={handleUpdateBlueprintSlot}
+                        onRemoveSlot={handleRemoveBlueprintSlot}
+                        onNormalizeBlueprintTo100={handleNormalizeBlueprintTo100}
+                      />
                     ) : (
-                      <Database className="h-4 w-4" />
+                      <CustomRowPlanEditor rowPlan={rowPlan} onChange={setRowPlan} />
                     )}
-                    {sourceMode === 'hybrid'
-                      ? `${blueprintTotalCount} Sual Yığ (Baza + AI)`
-                      : `${blueprintTotalCount} Sualı Bankdan Yığ`}
                   </>
                 ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" />
-                    {assessmentType === 'sinaq'
-                      ? `${totalSinaqQuestions} Suallıq Sınaq Hazırla`
-                      : `${effectiveCount} Sual Hazırla`}
-                  </>
+                  <div className="academic-card p-5 space-y-5">
+                    {assessmentType === 'sinaq' ? (
+                      <div className="rounded-xl bg-muted/40 p-4 text-sm">
+                        <p className="font-medium mb-2">
+                          Fənlər üzrə sual bölgüsü (Cəmi: {totalSinaqQuestions} sual):
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {sinaqBuckets.map((b) => (
+                            <Badge key={b.subject} variant="secondary">
+                              {b.subject}: {b.questionCount} sual
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="flex items-center justify-between rounded-xl border border-border/50 bg-muted/30 p-3">
+                          <div>
+                            <p className="text-sm font-medium">Qarışıq Sual Tipləri (Konstruktor)</p>
+                            <p className="text-xs text-muted-foreground">
+                              Məsələn: 5 qapalı + 3 açıq sual və hər birinin öz balı
+                            </p>
+                          </div>
+                          <Switch checked={useMixedTypes} onCheckedChange={setUseMixedTypes} />
+                        </div>
+                        {useMixedTypes ? (
+                          <div className="space-y-2.5 rounded-xl border border-border/50 p-4">
+                            {mixedAllocations.map((alloc) => (
+                              <div key={alloc.type} className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-sm font-medium min-w-[170px]">{alloc.label}</span>
+                                <div className="flex items-center gap-2">
+                                  <Input
+                                    type="number"
+                                    min={0}
+                                    max={40}
+                                    value={alloc.count}
+                                    onChange={(e) =>
+                                      setMixedAllocations((prev) =>
+                                        prev.map((a) =>
+                                          a.type === alloc.type
+                                            ? { ...a, count: Math.max(0, Math.min(40, Number(e.target.value) || 0)) }
+                                            : a
+                                        )
+                                      )
+                                    }
+                                    className="h-8 w-16 text-center text-xs"
+                                  />
+                                  <span className="text-xs text-muted-foreground">×</span>
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    max={100}
+                                    value={alloc.pointsPerQuestion}
+                                    onChange={(e) =>
+                                      setMixedAllocations((prev) =>
+                                        prev.map((a) =>
+                                          a.type === alloc.type
+                                            ? { ...a, pointsPerQuestion: Math.max(1, Math.min(100, Number(e.target.value) || 1)) }
+                                            : a
+                                        )
+                                      )
+                                    }
+                                    className="h-8 w-16 text-center text-xs"
+                                  />
+                                  <span className="text-xs text-muted-foreground w-16 text-right tabular-nums">
+                                    = {alloc.count * alloc.pointsPerQuestion} bal
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                            <div className="pt-2 border-t border-border/40 flex items-center justify-between text-sm font-semibold">
+                              <span>Cəmi: {mixedTotalCount} sual</span>
+                              <span className={mixedTotalPoints === 100 ? 'text-emerald-500' : 'text-primary'}>
+                                {mixedTotalPoints} bal
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <Label className="mb-2 block">Sual sayı *</Label>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {PRESET_COUNTS.map((cnt) => (
+                                <Button
+                                  key={cnt}
+                                  type="button"
+                                  variant={!customCount && questionCount === cnt ? 'default' : 'outline'}
+                                  onClick={() => {
+                                    setQuestionCount(cnt);
+                                    setCustomCount('');
+                                  }}
+                                >
+                                  {cnt} sual
+                                </Button>
+                              ))}
+                              <Input
+                                type="number"
+                                min={1}
+                                max={50}
+                                placeholder="Fərdi say..."
+                                value={customCount}
+                                onChange={(e) => setCustomCount(e.target.value)}
+                                className="w-32"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      {(!useMixedTypes || assessmentType === 'sinaq') && (
+                        <div>
+                          <Label className="mb-2 block text-xs">Sual tipi</Label>
+                          <Select value={questionType} onValueChange={setQuestionType}>
+                            <SelectTrigger><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              {QUESTION_TYPES.map((qt) => (
+                                <SelectItem key={qt.value} value={qt.value}>{qt.label}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+                      <div>
+                        <Label className="mb-2 block text-xs">Çətinlik səviyyəsi</Label>
+                        <Select value={difficulty} onValueChange={setDifficulty}>
+                          <SelectTrigger><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="balanced">KSQ/BSQ Standartı (Balanslı)</SelectItem>
+                            <SelectItem value="easy">Asan</SelectItem>
+                            <SelectItem value="medium">Orta</SelectItem>
+                            <SelectItem value="hard">Çətin</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div>
+                        <Label className="mb-2 block text-xs">Müddət (dəqiqə)</Label>
+                        <Input
+                          type="number"
+                          min={5}
+                          max={240}
+                          value={duration}
+                          onChange={(e) => setDuration(Number(e.target.value) || 45)}
+                        />
+                      </div>
+                    </div>
+                  </div>
                 )}
-              </Button>
+
+                {/* Collapsible Sheet Header Editor ("Vərəqin başlığı") */}
+                <SheetHeaderEditor
+                  title={title}
+                  onTitleChange={setTitle}
+                  defaultTitlePlaceholder={effectiveTitle}
+                  schoolName={schoolName}
+                  onSchoolNameChange={setSchoolName}
+                  teacherName={teacherName}
+                  onTeacherNameChange={setTeacherName}
+                  gradeLabel={gradeDisplayLabel}
+                  examDate={examDate}
+                  onExamDateChange={setExamDate}
+                />
+              </div>
+
+              {/* Right Column: Sticky XÜLASƏ Card */}
+              <aside className="academic-card p-5 space-y-4 lg:sticky lg:top-6">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Xülasə
+                </p>
+
+                <div className="space-y-2 text-xs tabular-nums">
+                  <div className="flex items-center justify-between gap-2 border-b border-dashed border-academic-line pb-1.5">
+                    <span className="text-muted-foreground">Növ</span>
+                    <span className="font-semibold text-academic-ink uppercase">{assessmentType}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-b border-dashed border-academic-line pb-1.5">
+                    <span className="text-muted-foreground">Fənn</span>
+                    <span className="font-semibold text-academic-ink truncate max-w-[160px]">{effectiveSubjectLabel}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-b border-dashed border-academic-line pb-1.5">
+                    <span className="text-muted-foreground">Sinif</span>
+                    <span className="font-semibold text-academic-ink">{gradeDisplayLabel}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-b border-dashed border-academic-line pb-1.5">
+                    <span className="text-muted-foreground">Mövzular</span>
+                    <span className="font-semibold text-academic-ink">
+                      {isBankBlueprintMode ? blueprintSlots.length : selectedTopicIds.length + customTopics.length}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-b border-dashed border-academic-line pb-1.5">
+                    <span className="text-muted-foreground">Suallar</span>
+                    <span className="font-bold text-academic-ink">
+                      {isBankBlueprintMode
+                        ? planMode === 'row_plan'
+                          ? rowPlan.length
+                          : blueprintTotalCount
+                        : assessmentType === 'sinaq'
+                          ? totalSinaqQuestions
+                          : effectiveCount}{' '}
+                      sual
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1 text-sm">
+                    <span className="font-bold text-academic-ink">Cəmi bal</span>
+                    <span className="font-extrabold text-academic-accent">
+                      {isBankBlueprintMode
+                        ? planMode === 'row_plan'
+                          ? rowPlan.reduce((s, r) => s + r.points, 0)
+                          : blueprintSlots.reduce(
+                              (s, slot) =>
+                                s +
+                                Math.round(
+                                  slot.count *
+                                    (slot.useBankWeight
+                                      ? (bankTopicStatsMap.get(slot.topic)?.avgWeight ?? slot.pointsPerQuestion)
+                                      : slot.pointsPerQuestion)
+                                ),
+                              0
+                            )
+                        : useMixedTypes
+                          ? mixedTotalPoints
+                          : 100}{' '}
+                      bal
+                    </span>
+                  </div>
+                </div>
+
+                <Button
+                  onClick={handleGenerate}
+                  disabled={
+                    isGenerating ||
+                    (isBankBlueprintMode &&
+                      (planMode === 'row_plan' ? rowPlan.length === 0 : blueprintTotalCount === 0))
+                  }
+                  className="w-full h-11 rounded-xl bg-academic-accent text-white hover:bg-academic-accent-deep font-semibold gap-2"
+                >
+                  {isGenerating ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      {generationStatus || 'Hazırlanır...'}
+                    </>
+                  ) : (
+                    <>
+                      {isBankBlueprintMode && sourceMode === 'bank' ? (
+                        <Database className="h-4 w-4" />
+                      ) : (
+                        <Sparkles className="h-4 w-4" />
+                      )}
+                      İmtahanı Hazırla
+                    </>
+                  )}
+                </Button>
+
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setStep(2)}
+                  className="w-full gap-1.5 text-xs text-muted-foreground"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Mövzulara qayıt
+                </Button>
+              </aside>
             </div>
           </div>
         )}
@@ -1898,9 +2337,13 @@ export default function CreateAssessmentPage() {
           quizId={savedQuizId}
           title={effectiveTitle}
           assessmentType={assessmentType}
-          grade={grade}
+          grade={selectedGrades.length === 0 ? 'Qarışıq' : grade}
           subject={effectiveSubjectLabel}
           questions={questions}
+          initialSchoolName={schoolName}
+          initialTeacherName={teacherName}
+          initialExamDate={examDate}
+          initialVariant={includeVariantB ? 'B' : 'A'}
           onClose={() => setShowPrint(false)}
         />
       )}

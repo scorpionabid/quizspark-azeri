@@ -3,6 +3,8 @@ import {
   summarizeBankByTopics,
   assembleExamFromBlueprint,
   findSwapCandidate,
+  buildDefaultRowPlan,
+  assembleExamFromRowPlan,
 } from '@/utils/examBlueprint';
 import { parseMarkdownFull } from '@/utils/parsers/markdown-parser';
 import { formatQuestionsToMarkdown } from '@/components/question-bank/import-export/utils';
@@ -112,6 +114,27 @@ describe('examBlueprint engine', () => {
       used
     );
     expect(candidate?.id).toBe('q4');
+  });
+
+  it('builds a 100-point default row plan and assembles questions matching each row', () => {
+    const plan = buildDefaultRowPlan(8);
+    expect(plan).toHaveLength(8);
+    expect(plan.reduce((s, r) => s + r.points, 0)).toBe(100);
+
+    const { questions, shortfalls } = assembleExamFromRowPlan(
+      sampleBank,
+      ['Mövzu A'],
+      [
+        { level: 'I', questionType: 'multiple_choice', points: 20 },
+        { level: 'IV', questionType: 'multiple_choice', points: 30 },
+        { level: 'II', questionType: 'multiple_choice', points: 50 },
+      ],
+      10
+    );
+
+    expect(questions).toHaveLength(3);
+    expect(shortfalls).toHaveLength(0);
+    expect(questions.map((q) => q.weight)).toEqual([20, 30, 50]);
   });
 });
 

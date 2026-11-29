@@ -23,7 +23,7 @@ import { PreviewQuestion } from '@/utils/parsers/types';
 import { ParseWarning } from '@/utils/parsers/types';
 import { MathRenderer } from '../MathRenderer';
 import { DIFFICULTY_COLORS, TYPE_LABELS } from './constants';
-import { isValidQuestion } from './utils';
+import { getQuestionValidationIssues } from './utils';
 import { TypeStructurePreview } from './TypeStructurePreview';
 
 interface QuestionTableRowProps {
@@ -67,14 +67,12 @@ export function QuestionTableRow({
     (q.question_image_url ? 1 : 0) +
     Object.keys(q.option_images ?? {}).length;
 
-  const qWarnings = warnings.filter(w => {
-    const qt = q.question_text?.slice(0, 35) ?? '';
-    return w.message.includes(qt);
-  });
-  
   const currentQ = isEditing && localDraft ? localDraft : q;
-  const hasError = qWarnings.some(w => w.severity === 'error') || !isValidQuestion(currentQ, isEditing ? [] : warnings);
-  const hasWarning = qWarnings.some(w => w.severity === 'warning');
+  const issues = getQuestionValidationIssues(currentQ, isEditing ? [] : warnings);
+  const errorIssues = issues.filter((i) => i.severity === 'error');
+  const warningIssues = issues.filter((i) => i.severity === 'warning');
+  const hasError = errorIssues.length > 0;
+  const hasWarning = warningIssues.length > 0;
 
   return (
     <motion.tr
@@ -324,16 +322,12 @@ export function QuestionTableRow({
                     </TooltipTrigger>
                     <TooltipContent className="max-w-xs text-xs p-3 space-y-2">
                       <p className="font-bold border-b pb-1 mb-1">{hasError ? 'Mütləq düzəldilməli xətalar:' : 'Xəbərdarlıqlar:'}</p>
-                      {qWarnings.length > 0 ? (
-                        qWarnings.map((w, wi) => (
-                          <div key={wi} className={`flex gap-1.5 ${w.severity === 'error' ? 'text-rose-500' : 'text-amber-500'}`}>
-                            <span className="shrink-0">•</span>
-                            <span>{w.message}</span>
-                          </div>
-                        ))
-                      ) : (
-                        <p className="text-rose-500">• Sual mətni və ya düzgün cavab boşdur</p>
-                      )}
+                      {issues.map((issue, wi) => (
+                        <div key={wi} className={`flex gap-1.5 ${issue.severity === 'error' ? 'text-rose-500' : 'text-amber-500'}`}>
+                          <span className="shrink-0">•</span>
+                          <span>{issue.message}</span>
+                        </div>
+                      ))}
                     </TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
@@ -346,6 +340,26 @@ export function QuestionTableRow({
                 <span className="italic text-muted-foreground">Sual mətni yoxdur</span>
               )}
             </p>
+            {(hasError || hasWarning) && (
+              <div
+                data-testid={`error-reasons-${globalIdx}`}
+                className={`rounded-md border px-2.5 py-1.5 text-[11px] space-y-0.5 ${
+                  hasError
+                    ? 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                <span className="font-semibold block">
+                  {hasError ? 'Xəta səbəbi:' : 'Xəbərdarlıq:'}
+                </span>
+                {issues.map((issue, ii) => (
+                  <div key={ii} className="flex items-start gap-1.5 leading-snug">
+                    <span className="shrink-0">•</span>
+                    <span>{issue.message}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="flex flex-wrap gap-1">
               {q.correct_answer && !['matching', 'ordering'].includes(q.question_type) && (
                 <Badge

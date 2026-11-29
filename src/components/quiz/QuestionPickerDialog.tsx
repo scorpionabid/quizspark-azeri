@@ -25,20 +25,23 @@ import {
     FilterX, 
     Layers, 
     CheckSquare, 
-    RefreshCw, 
     Sparkles, 
     ShoppingBasket,
     History,
     X,
-    MessageSquareQuote
+    Clock,
+    Zap,
 } from 'lucide-react';
 import { 
     QuestionBankItem, 
     useQuestionBankList, 
     useQuestionBankCategories,
+    useBankCurriculumMeta,
     useQuestionBankSearch,
-    useCreateQuestionBank
+    useCreateQuestionBank,
+    SortParams,
 } from '@/hooks/useQuestionBank';
+import { ALL_SCHOOL_SUBJECTS, SCHOOL_GRADES } from '@/lib/constants/subjects';
 import { QUESTION_TYPES } from '@/types/question';
 import { QuestionBankCard } from '@/components/question-bank/QuestionBankCard';
 import { useDebounce } from '@/hooks/useDebounce';
@@ -62,12 +65,17 @@ export function QuestionPickerDialog({
     const [search, setSearch] = useState('');
     const debouncedSearch = useDebounce(search, 500);
     
+    const [subjectFilter, setSubjectFilter] = useState('all');
+    const [selectedGrades, setSelectedGrades] = useState<string[]>([]);
+    const [topicFilter, setTopicFilter] = useState('all');
     const [typeFilter, setTypeFilter] = useState('all');
     const [difficultyFilter, setDifficultyFilter] = useState('all');
     const [categoryFilter, setCategoryFilter] = useState('all');
+    const [onlyToday, setOnlyToday] = useState(false);
+    const [sortOption, setSortOption] = useState<'newest' | 'weight_desc' | 'weight_asc'>('newest');
     const [page, setPage] = useState(0);
     const [activeTab, setActiveTab] = useState("browse");
-    const [useAI, setUseAI] = useState(true);
+    const [useAI, setUseAI] = useState(false);
     
     const [selectedItems, setSelectedItems] = useState<Map<string, QuestionBankItem>>(new Map());
     const [allQuestions, setAllQuestions] = useState<QuestionBankItem[]>([]);
@@ -113,16 +121,46 @@ export function QuestionPickerDialog({
 
     const loaderRef = useRef<HTMLDivElement>(null);
     const { data: categories = [] } = useQuestionBankCategories();
+    const { data: curriculumMeta } = useBankCurriculumMeta(
+        subjectFilter !== 'all' ? subjectFilter : undefined,
+        selectedGrades
+    );
 
-    // Standard list with pagination
+    const subjectOptions = useMemo(() => {
+        const counts = curriculumMeta?.subjectCounts ?? {};
+        const merged = Array.from(new Set([...(curriculumMeta?.subjects ?? []), ...ALL_SCHOOL_SUBJECTS]));
+        return merged.sort((a, b) => (counts[b] || 0) - (counts[a] || 0) || a.localeCompare(b, 'az'));
+    }, [curriculumMeta]);
+
+    const topicOptions = curriculumMeta?.topics ?? [];
+
+    const sortParams: SortParams = useMemo(() => {
+        if (sortOption === 'weight_desc') return { column: 'weight', direction: 'desc' };
+        if (sortOption === 'weight_asc') return { column: 'weight', direction: 'asc' };
+        return { column: 'created_at', direction: 'desc' };
+    }, [sortOption]);
+
+    const todayIso = useMemo(() => {
+        if (!onlyToday) return undefined;
+        const d = new Date();
+        d.setHours(0, 0, 0, 0);
+        return d.toISOString();
+    }, [onlyToday]);
+
+    // Standard list with cascading filters & sorting
     const { data, isLoading, isFetching } = useQuestionBankList(
         { page, pageSize: PAGE_SIZE },
         {
             search: (!useAI && debouncedSearch) ? debouncedSearch : undefined,
+            subject: subjectFilter !== 'all' ? subjectFilter : undefined,
+            grades: selectedGrades.length > 0 ? selectedGrades : undefined,
+            topic: topicFilter !== 'all' ? topicFilter : undefined,
             question_type: typeFilter !== 'all' ? typeFilter : undefined,
             difficulty: difficultyFilter !== 'all' ? difficultyFilter : undefined,
             category: categoryFilter !== 'all' ? categoryFilter : undefined,
-        }
+            created_after: todayIso,
+        },
+        sortParams
     );
 
     // AI/Vector search
@@ -149,7 +187,18 @@ export function QuestionPickerDialog({
     useEffect(() => {
         setPage(0);
         setAllQuestions([]);
-    }, [debouncedSearch, typeFilter, difficultyFilter, categoryFilter, useAI]);
+    }, [
+        debouncedSearch,
+        subjectFilter,
+        selectedGrades,
+        topicFilter,
+        typeFilter,
+        difficultyFilter,
+        categoryFilter,
+        onlyToday,
+        sortOption,
+        useAI,
+    ]);
 
     // Append new questions when data arrives
     useEffect(() => {
@@ -192,6 +241,37 @@ export function QuestionPickerDialog({
         }
     };
 
+    const selectFirstN = (count: number) => {
+        if (allQuestions.length === 0) return;
+        const slice = allQuestions.slice(0, count);
+        setSelectedItems((prev) => {
+            const next = new Map(prev);
+            slice.forEach((q) => next.set(q.id, q));
+            return next;
+        });
+        toast.success(`${slice.length} sual seçildi`);
+    };
+
+    const handleSelectSameType = (qType: string) => {
+        setTypeFilter(qType);
+        const matching = allQuestions.filter((q) => q.question_type === qType);
+        if (matching.length > 0) {
+            setSelectedItems((prev) => {
+                const next = new Map(prev);
+                matching.forEach((q) => next.set(q.id, q));
+                return next;
+            });
+            toast.success(`${matching.length} ədəd eyni tipli sual seçildi`);
+        }
+    };
+
+    const toggleGradePill = (gStr: string) => {
+        setTopicFilter('all');
+        setSelectedGrades((prev) =>
+            prev.includes(gStr) ? prev.filter((x) => x !== gStr) : [...prev, gStr]
+        );
+    };
+
     const handleConfirm = () => {
         onConfirm(Array.from(selectedItems.values()));
         onOpenChange(false);
@@ -206,9 +286,14 @@ export function QuestionPickerDialog({
     const resetState = () => {
         setSelectedItems(new Map());
         setSearch('');
+        setSubjectFilter('all');
+        setSelectedGrades([]);
+        setTopicFilter('all');
         setTypeFilter('all');
         setDifficultyFilter('all');
         setCategoryFilter('all');
+        setOnlyToday(false);
+        setSortOption('newest');
         setPage(0);
         setAllQuestions([]);
         setActiveTab("browse");
@@ -294,9 +379,102 @@ export function QuestionPickerDialog({
                                         </Button>
                                     </div>
                                     
+                                    {/* 1. Kaskad Filtr: Fənn -> Sinif (çoxlu / Qarışıq) -> Mövzu */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                        <Select
+                                            value={subjectFilter}
+                                            onValueChange={(v) => {
+                                                setSubjectFilter(v);
+                                                setTopicFilter('all');
+                                            }}
+                                        >
+                                            <SelectTrigger className="h-9 bg-background border-academic-line rounded-lg text-xs font-semibold">
+                                                <SelectValue placeholder="1. Fənn seçin" />
+                                            </SelectTrigger>
+                                            <SelectContent className="max-h-60">
+                                                <SelectItem value="all" className="text-xs">Bütün fənlər</SelectItem>
+                                                {subjectOptions.map((s) => {
+                                                    const cnt = curriculumMeta?.subjectCounts?.[s];
+                                                    return (
+                                                        <SelectItem key={s} value={s} className="text-xs">
+                                                            {s}{cnt ? ` (${cnt})` : ''}
+                                                        </SelectItem>
+                                                    );
+                                                })}
+                                            </SelectContent>
+                                        </Select>
+
+                                        <Select value={topicFilter} onValueChange={setTopicFilter}>
+                                            <SelectTrigger className="h-9 bg-background border-academic-line rounded-lg text-xs font-medium">
+                                                <SelectValue placeholder="3. Mövzu seçin" />
+                                            </SelectTrigger>
+                                            <SelectContent className="max-h-60">
+                                                <SelectItem value="all" className="text-xs">
+                                                    {topicOptions.length > 0
+                                                        ? `Bütün mövzular (${topicOptions.length})`
+                                                        : 'Bütün mövzular'}
+                                                </SelectItem>
+                                                {topicOptions.map((t) => (
+                                                    <SelectItem key={t} value={t} className="text-xs">
+                                                        {t}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+
+                                        <Select value={sortOption} onValueChange={(v) => setSortOption(v as typeof sortOption)}>
+                                            <SelectTrigger className="h-9 bg-background border-academic-line rounded-lg text-xs font-medium">
+                                                <SelectValue placeholder="Sıralama" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="newest" className="text-xs">Ən yeni (Son əlavə edilənlər)</SelectItem>
+                                                <SelectItem value="weight_desc" className="text-xs">Bal: Çoxdan aza</SelectItem>
+                                                <SelectItem value="weight_asc" className="text-xs">Bal: Azdan çoxa</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    {/* 2. Sinif Pill-ləri (Tək, Çoxlu və ya Qarışıq) */}
+                                    <div className="flex flex-wrap items-center gap-1">
+                                        <span className="text-[11px] font-semibold text-muted-foreground mr-1">Sinif:</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setSelectedGrades([]);
+                                                setTopicFilter('all');
+                                            }}
+                                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors ${
+                                                selectedGrades.length === 0
+                                                    ? 'bg-academic-accent text-white border-academic-accent'
+                                                    : 'bg-background border-border/60 text-muted-foreground hover:text-foreground'
+                                            }`}
+                                        >
+                                            Qarışıq
+                                        </button>
+                                        {SCHOOL_GRADES.map((g) => {
+                                            const gStr = String(g);
+                                            const active = selectedGrades.includes(gStr);
+                                            return (
+                                                <button
+                                                    key={g}
+                                                    type="button"
+                                                    onClick={() => toggleGradePill(gStr)}
+                                                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors tabular-nums ${
+                                                        active
+                                                            ? 'bg-academic-accent text-white border-academic-accent'
+                                                            : 'bg-background border-border/60 text-muted-foreground hover:text-foreground'
+                                                    }`}
+                                                >
+                                                    {g}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+
+                                    {/* Tip, Çətinlik, Kateqoriya & Sürətli Toplu Seçicilər */}
                                     <div className="flex flex-wrap items-center gap-2">
                                         <Select value={typeFilter} onValueChange={setTypeFilter}>
-                                            <SelectTrigger className="w-[140px] h-9 bg-background/50 border-primary/5 rounded-lg text-xs font-medium">
+                                            <SelectTrigger className="w-[140px] h-8 bg-background/50 border-primary/5 rounded-lg text-xs font-medium">
                                                 <SelectValue placeholder="Tip" />
                                             </SelectTrigger>
                                             <SelectContent>
@@ -313,7 +491,7 @@ export function QuestionPickerDialog({
                                         </Select>
 
                                         <Select value={difficultyFilter} onValueChange={setDifficultyFilter}>
-                                            <SelectTrigger className="w-[120px] h-9 bg-background/50 border-primary/5 rounded-lg text-xs font-medium">
+                                            <SelectTrigger className="w-[120px] h-8 bg-background/50 border-primary/5 rounded-lg text-xs font-medium">
                                                 <SelectValue placeholder="Çətinlik" />
                                             </SelectTrigger>
                                             <SelectContent>
@@ -325,7 +503,7 @@ export function QuestionPickerDialog({
                                         </Select>
 
                                         <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                                            <SelectTrigger className="w-[160px] h-9 bg-background/50 border-primary/5 rounded-lg text-xs font-medium">
+                                            <SelectTrigger className="w-[140px] h-8 bg-background/50 border-primary/5 rounded-lg text-xs font-medium">
                                                 <SelectValue placeholder="Kateqoriya" />
                                             </SelectTrigger>
                                             <SelectContent>
@@ -336,16 +514,42 @@ export function QuestionPickerDialog({
                                             </SelectContent>
                                         </Select>
 
-                                        <div className="ml-auto flex items-center gap-2">
+                                        {/* Quick Batch Selectors */}
+                                        <div className="flex flex-wrap items-center gap-1 ml-auto">
+                                            <Button
+                                                type="button"
+                                                variant={onlyToday ? 'default' : 'outline'}
+                                                size="sm"
+                                                onClick={() => setOnlyToday((v) => !v)}
+                                                className="h-7 px-2 text-[11px] gap-1 rounded-md"
+                                            >
+                                                <Clock className="h-3 w-3" />
+                                                Bugünkü
+                                            </Button>
+                                            {[5, 10, 20].map((cnt) => (
+                                                <Button
+                                                    key={cnt}
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => selectFirstN(cnt)}
+                                                    disabled={allQuestions.length === 0}
+                                                    className="h-7 px-2 text-[11px] gap-1 rounded-md"
+                                                    title={`Siyahıdakı ilk ${cnt} sualı seç`}
+                                                >
+                                                    <Zap className="h-3 w-3 text-academic-accent" />
+                                                    Son {cnt}
+                                                </Button>
+                                            ))}
                                             <Button 
                                                 variant="ghost" 
                                                 size="sm" 
                                                 onClick={toggleSelectAll}
-                                                className="text-xs h-8 text-muted-foreground hover:text-primary gap-2 transition-colors rounded-lg px-3"
+                                                className="text-xs h-7 text-muted-foreground hover:text-primary gap-1 transition-colors rounded-md px-2"
                                                 disabled={allQuestions.length === 0}
                                             >
-                                                <CheckSquare className={`h-4 w-4 ${isAllSelected ? 'text-primary' : ''}`} />
-                                                {isAllSelected ? 'Heç birini seçmə' : 'Hamısını seç'}
+                                                <CheckSquare className={`h-3.5 w-3.5 ${isAllSelected ? 'text-primary' : ''}`} />
+                                                {isAllSelected ? 'Heç biri' : 'Hamısı'}
                                             </Button>
                                             
                                             <Button 
@@ -353,13 +557,18 @@ export function QuestionPickerDialog({
                                                 size="sm" 
                                                 onClick={() => {
                                                     setSearch('');
+                                                    setSubjectFilter('all');
+                                                    setSelectedGrades([]);
+                                                    setTopicFilter('all');
                                                     setTypeFilter('all');
                                                     setDifficultyFilter('all');
                                                     setCategoryFilter('all');
+                                                    setOnlyToday(false);
+                                                    setSortOption('newest');
                                                 }}
-                                                className="text-xs h-8 text-muted-foreground hover:text-destructive gap-2 rounded-lg px-3"
+                                                className="text-xs h-7 text-muted-foreground hover:text-destructive gap-1 rounded-md px-2"
                                             >
-                                                <FilterX className="h-4 w-4" />
+                                                <FilterX className="h-3.5 w-3.5" />
                                                 Sıfırla
                                             </Button>
                                         </div>
@@ -392,6 +601,7 @@ export function QuestionPickerDialog({
                                                     isSelected={selectedItems.has(question.id)}
                                                     onSelect={toggleSelect}
                                                     onSimilar={handleSimilar}
+                                                    onSelectSameType={handleSelectSameType}
                                                 />
                                             ))}
                                         </AnimatePresence>

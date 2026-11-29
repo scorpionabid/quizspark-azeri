@@ -10,10 +10,14 @@ import {
   Trash2,
 } from 'lucide-react';
 
+export type ImportStatusFilter = 'all' | 'valid' | 'invalid';
+
 interface ImportSummaryBarProps {
   validCount: number;
   invalidCount: number;
   totalCount: number;
+  statusFilter?: ImportStatusFilter;
+  onStatusFilterChange?: (filter: ImportStatusFilter) => void;
   showStats: boolean;
   onToggleStats: () => void;
   onBulkEnhance?: () => void;
@@ -27,6 +31,8 @@ export function ImportSummaryBar({
   validCount,
   invalidCount,
   totalCount,
+  statusFilter = 'all',
+  onStatusFilterChange,
   showStats,
   onToggleStats,
   onBulkEnhance,
@@ -37,16 +43,44 @@ export function ImportSummaryBar({
 }: ImportSummaryBarProps) {
   return (
     <div className="flex items-center justify-between text-sm flex-wrap gap-2">
-      <div className="flex items-center gap-3">
-        <span className="flex items-center gap-1 text-emerald-500 font-medium">
-          <CheckCircle2 className="h-4 w-4" />
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <button
+          type="button"
+          onClick={() => onStatusFilterChange?.('all')}
+          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors ${
+            statusFilter === 'all'
+              ? 'border-primary bg-primary/10 text-primary'
+              : 'border-border/60 text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          Hamısı ({totalCount})
+        </button>
+        <button
+          type="button"
+          onClick={() => onStatusFilterChange?.(statusFilter === 'valid' ? 'all' : 'valid')}
+          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors ${
+            statusFilter === 'valid'
+              ? 'border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+              : 'border-border/60 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/5'
+          }`}
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" />
           {validCount} hazır
-        </span>
+        </button>
         {invalidCount > 0 && (
-          <span className="flex items-center gap-1 text-amber-500 font-medium">
-            <AlertTriangle className="h-4 w-4" />
-            {invalidCount} natamam
-          </span>
+          <button
+            type="button"
+            data-testid="filter-invalid-btn"
+            onClick={() => onStatusFilterChange?.(statusFilter === 'invalid' ? 'all' : 'invalid')}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold border transition-colors ${
+              statusFilter === 'invalid'
+                ? 'border-rose-500 bg-rose-500/15 text-rose-600 dark:text-rose-400 ring-1 ring-rose-500/30'
+                : 'border-rose-500/30 bg-rose-500/5 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
+            }`}
+          >
+            <AlertTriangle className="h-3.5 w-3.5" />
+            {invalidCount} xətalı
+          </button>
         )}
       </div>
       <div className="flex items-center gap-2">

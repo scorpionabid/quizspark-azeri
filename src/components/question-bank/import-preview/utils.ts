@@ -1,21 +1,166 @@
-import { PreviewQuestion } from '@/utils/parsers/types';
-import { ParseWarning } from '@/utils/parsers/types';
+import { PreviewQuestion, ParseWarning } from '@/utils/parsers/types';
+
+export interface ValidationIssue {
+  severity: 'error' | 'warning';
+  message: string;
+}
+
+/**
+ * Sualın canlı strukturunu və parser xəbərdarlıqlarını yoxlayaraq
+ * bütün xəta və xəbərdarlıq səbəblərini Azərbaycan dilində qaytarır.
+ */
+export function getQuestionValidationIssues(
+  q: PreviewQuestion,
+  warnings: ParseWarning[] = [],
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const qt = q.question_type || 'multiple_choice';
+  const textTrimmed = (q.question_text || '').trim();
+
+  if (!textTrimmed) {
+    issues.push({
+      severity: 'error',
+      message: 'Sual mətni boşdur (sualın mətnini daxil edin).',
+    });
+  }
+
+  if (qt === 'multiple_choice' || qt === 'multiple_select' || qt === 'true_false') {
+    const opts = Array.isArray(q.options) ? q.options : [];
+    const nonEmptyOpts = opts.map((o) => String(o ?? '').trim()).filter(Boolean);
+
+    if (nonEmptyOpts.length < 2) {
+      issues.push({
+        severity: 'error',
+        message: `Ən azı 2 cavab variantı olmalıdır (hazırda ${nonEmptyOpts.length} variant var).`,
+      });
+    } else if (nonEmptyOpts.length < opts.length) {
+      issues.push({
+        severity: 'warning',
+        message: 'Variantlar arasında boş sətir var.',
+      });
+    }
+
+    // Check duplicate options
+    const seen = new Set<string>();
+    const duplicates: string[] = [];
+    for (const o of nonEmptyOpts) {
+      const lower = o.toLowerCase();
+      if (seen.has(lower) && !duplicates.includes(o)) {
+        duplicates.push(o);
+      }
+      seen.add(lower);
+    }
+    if (duplicates.length > 0) {
+      issues.push({
+        severity: 'warning',
+        message: `Təkrarlanan variant(lar): "${duplicates.join('", "')}"`,
+      });
+    }
+
+    const ansTrimmed = (q.correct_answer || '').trim();
+    if (!ansTrimmed) {
+      issues.push({
+        severity: 'error',
+        message: 'Düzgün cavab göstərilməyib ("Cavab:" sahəsi boşdur).',
+      });
+    } else if (qt === 'multiple_choice' && nonEmptyOpts.length >= 2) {
+      const exactMatch = nonEmptyOpts.some(
+        (o) => o.toLowerCase() === ansTrimmed.toLowerCase(),
+      );
+      const isLetterRef = /^[A-Ha-h]$/.test(ansTrimmed);
+      if (!exactMatch && !isLetterRef) {
+        issues.push({
+          severity: 'warning',
+          message: `Düzgün cavab ("${ansTrimmed.slice(0, 30)}") variantların heç biri ilə tam uyğun gəlmir.`,
+        });
+      }
+    }
+  } else if (qt === 'matching') {
+    const pairCount = q.matching_pairs ? Object.keys(q.matching_pairs).length : 0;
+    if (pairCount < 2) {
+      issues.push({
+        severity: 'error',
+        message: `Uyğunlaşdırma üçün ən azı 2 cütlük (→) olmalıdır (hazırda ${pairCount} cütlük var).`,
+      });
+    }
+  } else if (qt === 'ordering') {
+    const itemCount = Array.isArray(q.sequence_items) ? q.sequence_items.filter(Boolean).length : 0;
+    if (itemCount < 2) {
+      issues.push({
+        severity: 'error',
+        message: `Ardıcıllıq sualı üçün ən azı 2 element olmalıdır (hazırda ${itemCount} element var).`,
+      });
+    }
+  } else if (qt === 'numerical') {
+    const ansTrimmed = (q.correct_answer || '').trim();
+    if (q.numerical_answer == null && !ansTrimmed) {
+      issues.push({
+        severity: 'error',
+        message: 'Rəqəmsal cavab dəyəri daxil edilməyib ("Cavab:" sahəsi boşdur).',
+      });
+    } else if (q.numerical_answer == null && ansTrimmed) {
+      const num = Number(ansTrimmed.replace(',', '.'));
+      if (isNaN(num)) {
+        issues.push({
+          severity: 'error',
+          message: `"${ansTrimmed}" düzgün ədəd formatında deyil.`,
+        });
+      }
+    }
+  } else if (qt === 'fill_blank') {
+    const hasBlank =
+      Boolean(q.fill_blank_template?.includes('___')) || Boolean(q.question_text?.includes('___'));
+    const hasAns = Boolean(q.correct_answer?.trim());
+    if (!hasBlank && !hasAns) {
+      issues.push({
+        severity: 'error',
+        message: 'Boşluq işarəsi (___) və düzgün cavab daxil edilməyib.',
+      });
+    } else if (!hasAns) {
+      issues.push({
+        severity: 'warning',
+        message: 'Boşluq üçün düzgün cavab ("Cavab:") qeyd olunmayıb.',
+      });
+    }
+  } else if (qt === 'essay') {
+    // Essay only requires question_text (already checked above)
+  } else {
+    if (!q.correct_answer?.trim()) {
+      issues.push({
+        severity: 'error',
+        message: 'Düzgün cavab göstərilməyib ("Cavab:" sahəsi boşdur).',
+      });
+    }
+  }
+
+  // Merge non-redundant parser warnings (only match when question_text is non-empty)
+  if (textTrimmed.length > 0 && warnings.length > 0) {
+    const prefix = textTrimmed.slice(0, 35);
+    const matched = warnings.filter((w) => w.message.includes(prefix));
+    for (const w of matched) {
+      // Skip stale parser errors if live structural check already handled or user fixed it
+      if (
+        w.type === 'missing_answer' ||
+        w.type === 'missing_question_text' ||
+        w.type === 'duplicate_option'
+      ) {
+        continue;
+      }
+      const alreadyExists = issues.some((i) => i.message === w.message);
+      if (!alreadyExists) {
+        issues.push({
+          severity: w.severity === 'error' ? 'error' : 'warning',
+          message: w.message,
+        });
+      }
+    }
+  }
+
+  return issues;
+}
 
 export function isValidQuestion(q: PreviewQuestion, warnings: ParseWarning[] = []): boolean {
-  const qWarnings = warnings.filter(w => {
-    const qt = q.question_text?.slice(0, 35) ?? '';
-    return w.message.includes(qt);
-  });
-  if (qWarnings.some(w => w.severity === 'error')) return false;
-
-  if (!q.question_text?.trim()) return false;
-  const qt = q.question_type;
-  if (qt === 'matching') return !!(q.matching_pairs && Object.keys(q.matching_pairs).length >= 2);
-  if (qt === 'ordering') return !!(q.sequence_items && q.sequence_items.length >= 2);
-  if (qt === 'numerical') return q.numerical_answer != null || !!(q.correct_answer?.trim());
-  if (qt === 'fill_blank') return !!(q.correct_answer?.trim() || q.fill_blank_template?.includes('___'));
-  if (qt === 'essay') return !!(q.question_text?.trim());
-  return !!(q.correct_answer?.trim());
+  return !getQuestionValidationIssues(q, warnings).some((i) => i.severity === 'error');
 }
 
 export interface PreviewStats {

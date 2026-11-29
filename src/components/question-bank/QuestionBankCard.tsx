@@ -14,9 +14,16 @@ interface QuestionBankCardProps {
   isSelected: boolean;
   onSelect: (question: QuestionBankItem) => void;
   onSimilar?: (question: QuestionBankItem) => void;
+  onSelectSameType?: (questionType: string) => void;
 }
 
-export function QuestionBankCard({ question, isSelected, onSelect, onSimilar }: QuestionBankCardProps) {
+export function QuestionBankCard({
+  question,
+  isSelected,
+  onSelect,
+  onSimilar,
+  onSelectSameType,
+}: QuestionBankCardProps) {
   const [showPreview, setShowPreview] = useState(false);
 
   const typeInfo = QUESTION_TYPES.find((t) => t.value === question.question_type);
@@ -61,6 +68,24 @@ export function QuestionBankCard({ question, isSelected, onSelect, onSimilar }: 
               {typeInfo?.icon} {typeInfo?.label ?? question.question_type}
             </Badge>
             
+            {question.subject && (
+              <Badge variant="outline" className="px-2 py-0.5 h-6 text-[10px] font-semibold bg-academic-soft text-academic-accent border-academic-line">
+                {question.subject}
+              </Badge>
+            )}
+
+            {question.grade && (
+              <Badge variant="outline" className="px-2 py-0.5 h-6 text-[10px] font-medium bg-academic-soft/70 text-academic-accent border-academic-line">
+                {question.grade}
+              </Badge>
+            )}
+
+            {question.difficulty_level && (
+              <Badge variant="outline" className="px-2 py-0.5 h-6 text-[10px] font-bold border-academic-accent/40 text-academic-accent">
+                {question.difficulty_level} səv.
+              </Badge>
+            )}
+
             {question.difficulty && (
               <Badge 
                 variant="outline" 
@@ -70,10 +95,16 @@ export function QuestionBankCard({ question, isSelected, onSelect, onSimilar }: 
               </Badge>
             )}
 
-            {question.category && (
-              <Badge variant="outline" className="px-2 py-0.5 h-6 text-[10px] font-semibold text-muted-foreground border-dashed bg-background/50">
-                <LayoutPanelLeft className="mr-1.5 h-3 w-3" />
-                {question.category}
+            {(question.topic || question.category) && (
+              <Badge variant="outline" className="px-2 py-0.5 h-6 text-[10px] font-semibold text-muted-foreground border-dashed bg-background/50 max-w-[200px] truncate">
+                <LayoutPanelLeft className="mr-1.5 h-3 w-3 shrink-0" />
+                <span className="truncate">{question.topic || question.category}</span>
+              </Badge>
+            )}
+
+            {question.curriculum_standard && (
+              <Badge variant="outline" className="px-2 py-0.5 h-6 text-[10px] font-mono text-muted-foreground">
+                Std: {question.curriculum_standard}
               </Badge>
             )}
 
@@ -107,6 +138,21 @@ export function QuestionBankCard({ question, isSelected, onSelect, onSimilar }: 
                     {showPreview ? 'Gizlə' : 'Nəzər yetir'}
                     <ChevronRight className={`h-3 w-3 transition-transform duration-300 ${showPreview ? 'rotate-90' : ''}`} />
                  </Button>
+
+                 {onSelectSameType && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2.5 text-[11px] font-semibold text-academic-accent hover:bg-academic-soft rounded-full transition-all"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectSameType(question.question_type);
+                      }}
+                      title="Bu sual tipindən olanları seç"
+                    >
+                      Eyni tipliləri seç
+                    </Button>
+                 )}
 
                  {onSimilar && (
                     <Button

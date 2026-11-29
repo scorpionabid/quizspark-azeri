@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ImportPreviewTable } from '../ImportPreviewTable';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import '@testing-library/jest-dom';
@@ -50,5 +50,40 @@ describe('ImportPreviewTable', () => {
     );
     
     expect(screen.getByTestId('warning-icon-0')).toBeInTheDocument();
+    expect(screen.getByTestId('error-reasons-0')).toHaveTextContent('Düzgün cavab göstərilməyib');
+  });
+
+  it('should filter to only erroneous questions and show specific reasons', async () => {
+    const mixedQuestions = [
+      mockQuestions[0],
+      {
+        question_text: 'Səhv uyğunlaşdırma sualı',
+        question_type: 'matching',
+        options: null,
+        matching_pairs: { A: '1' },
+        correct_answer: '',
+        difficulty: 'orta' as const,
+      },
+    ];
+    render(
+      <TooltipProvider>
+        <ImportPreviewTable questions={mixedQuestions} onChange={() => {}} />
+      </TooltipProvider>
+    );
+
+    expect(screen.getByTestId('question-text-0')).toBeInTheDocument();
+    expect(screen.getByTestId('question-text-1')).toBeInTheDocument();
+
+    const invalidFilterBtn = screen.getByTestId('filter-invalid-btn');
+    expect(invalidFilterBtn).toHaveTextContent('1 xətalı');
+    fireEvent.click(invalidFilterBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('question-text-0')).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId('question-text-1')).toBeInTheDocument();
+    expect(screen.getByTestId('error-reasons-1')).toHaveTextContent(
+      'Uyğunlaşdırma üçün ən azı 2 cütlük',
+    );
   });
 });

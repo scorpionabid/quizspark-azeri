@@ -23,7 +23,7 @@ import { PreviewQuestion } from '@/utils/parsers/types';
 import { ALL_SCHOOL_SUBJECTS, SCHOOL_GRADES } from '@/lib/constants/subjects';
 import { PAGE_SIZE } from './import-preview/constants';
 import { isValidQuestion, computeStats } from './import-preview/utils';
-import { ImportSummaryBar } from './import-preview/ImportSummaryBar';
+import { ImportSummaryBar, ImportStatusFilter } from './import-preview/ImportSummaryBar';
 import { ImportStatsPanel } from './import-preview/ImportStatsPanel';
 import { QuestionTableRow } from './import-preview/QuestionTableRow';
 import { QuestionViewDialog } from './QuestionViewDialog';
@@ -55,6 +55,7 @@ export function ImportPreviewTable({
   const [viewingIndex, setViewingIndex] = useState<number | null>(null);
   const [page, setPage] = useState(0);
   const [showStats, setShowStats] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<ImportStatusFilter>('all');
 
   // Bulk default metadata controls for imported questions
   const [bulkSubject, setBulkSubject] = useState('');
@@ -91,16 +92,34 @@ export function ImportPreviewTable({
     onChange(next);
   };
 
-  const totalPages = Math.ceil(questions.length / PAGE_SIZE);
-  const pageStart = page * PAGE_SIZE;
-  const pageEnd = Math.min(pageStart + PAGE_SIZE, questions.length);
-  const pageQuestions = questions.slice(pageStart, pageEnd);
+  const indexedEntries = questions.map((q, globalIdx) => ({
+    q,
+    globalIdx,
+    valid: isValidQuestion(q, warnings),
+  }));
+
+  const validCount = indexedEntries.filter((e) => e.valid).length;
+  const invalidCount = questions.length - validCount;
+  const effectiveStatusFilter: ImportStatusFilter =
+    statusFilter === 'invalid' && invalidCount === 0 ? 'all' : statusFilter;
+
+  const filteredEntries = indexedEntries.filter((e) => {
+    if (effectiveStatusFilter === 'valid') return e.valid;
+    if (effectiveStatusFilter === 'invalid') return !e.valid;
+    return true;
+  });
+
+  const totalPages = Math.ceil(filteredEntries.length / PAGE_SIZE);
+  const safePage = totalPages > 0 ? Math.min(page, totalPages - 1) : 0;
+  const pageStart = safePage * PAGE_SIZE;
+  const pageEnd = Math.min(pageStart + PAGE_SIZE, filteredEntries.length);
+  const pageEntries = filteredEntries.slice(pageStart, pageEnd);
 
   const handleDelete = (globalIndex: number) => {
     onChange(questions.filter((_, i) => i !== globalIndex));
     if (editingIndex === globalIndex) setEditingIndex(null);
-    const newTotalPages = Math.ceil((questions.length - 1) / PAGE_SIZE);
-    if (page >= newTotalPages && page > 0) setPage(page - 1);
+    const newTotalPages = Math.ceil((filteredEntries.length - 1) / PAGE_SIZE);
+    if (safePage >= newTotalPages && safePage > 0) setPage(safePage - 1);
   };
 
   const handleSave = (globalIndex: number, updated: PreviewQuestion) => {
@@ -111,21 +130,26 @@ export function ImportPreviewTable({
   };
 
   const handleClearInvalid = () => {
-    const validQuestions = questions.filter(q => isValidQuestion(q, warnings));
+    const validQuestions = questions.filter((q) => isValidQuestion(q, warnings));
     onChange(validQuestions);
     setEditingIndex(null);
+    setStatusFilter('all');
     setPage(0);
   };
 
-  const validCount = questions.filter(q => isValidQuestion(q, warnings)).length;
   const stats = computeStats(questions);
 
   return (
     <div className="flex flex-col h-full space-y-3 min-h-[300px]">
       <ImportSummaryBar
         validCount={validCount}
-        invalidCount={questions.length - validCount}
+        invalidCount={invalidCount}
         totalCount={questions.length}
+        statusFilter={effectiveStatusFilter}
+        onStatusFilterChange={(f) => {
+          setStatusFilter(f);
+          setPage(0);
+        }}
         showStats={showStats}
         onToggleStats={() => setShowStats(s => !s)}
         onBulkEnhance={onBulkEnhance}
@@ -245,23 +269,20 @@ export function ImportPreviewTable({
           </TableHeader>
           <TableBody>
             <AnimatePresence initial={false}>
-              {pageQuestions.map((q, localIdx) => {
-                const globalIdx = pageStart + localIdx;
-                return (
-                  <QuestionTableRow
-                    key={`q-${globalIdx}`}
-                    q={q}
-                    globalIdx={globalIdx}
-                    isEditing={editingIndex === globalIdx}
-                    warnings={warnings}
-                    onEdit={setEditingIndex}
-                    onDelete={handleDelete}
-                    onSave={handleSave}
-                    onCancel={() => setEditingIndex(null)}
-                    onView={setViewingIndex}
-                  />
-                );
-              })}
+              {pageEntries.map(({ q, globalIdx }) => (
+                <QuestionTableRow
+                  key={`q-${globalIdx}`}
+                  q={q}
+                  globalIdx={globalIdx}
+                  isEditing={editingIndex === globalIdx}
+                  warnings={warnings}
+                  onEdit={setEditingIndex}
+                  onDelete={handleDelete}
+                  onSave={handleSave}
+                  onCancel={() => setEditingIndex(null)}
+                  onView={setViewingIndex}
+                />
+              ))}
             </AnimatePresence>
           </TableBody>
         </Table>
@@ -270,26 +291,26 @@ export function ImportPreviewTable({
       {totalPages > 1 && (
         <div className="flex items-center justify-between text-xs text-muted-foreground">
           <span>
-            {pageStart + 1}–{pageEnd} / {questions.length} sual
+            {pageStart + 1}–{pageEnd} / {filteredEntries.length} sual
           </span>
           <div className="flex items-center gap-1">
             <Button
               variant="outline"
               size="icon"
               className="h-7 w-7"
-              disabled={page === 0}
+              disabled={safePage === 0}
               onClick={() => setPage(p => Math.max(0, p - 1))}
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </Button>
             <span className="px-2 font-mono">
-              {page + 1}/{totalPages}
+              {safePage + 1}/{totalPages}
             </span>
             <Button
               variant="outline"
               size="icon"
               className="h-7 w-7"
-              disabled={page >= totalPages - 1}
+              disabled={safePage >= totalPages - 1}
               onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
             >
               <ChevronRight className="h-3.5 w-3.5" />

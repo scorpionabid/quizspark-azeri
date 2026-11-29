@@ -91,6 +91,7 @@ export interface QuestionFilters {
   search?: string;
   subject?: string;
   grade?: string;
+  grades?: string[];
   topic?: string;
   curriculum_standard?: string;
   difficulty_level?: string;
@@ -101,7 +102,27 @@ export interface QuestionFilters {
   has_video?: boolean;
   has_3d_model?: boolean;
   quiz_id?: string;
+  created_after?: string;
   feedback_status?: 'all' | 'has_feedback' | 'has_issues';
+}
+
+function buildGradeVariants(rawGrades: string[]): string[] {
+  const variants = new Set<string>();
+  for (const g of rawGrades) {
+    const trimmed = g.trim();
+    if (!trimmed) continue;
+    variants.add(trimmed);
+    const num = parseInt(trimmed, 10);
+    if (!isNaN(num)) {
+      variants.add(String(num));
+      variants.add(`${num}-ci sinif`);
+      variants.add(`${num}-cı sinif`);
+      variants.add(`${num}-cu sinif`);
+      variants.add(`${num}-cü sinif`);
+      variants.add(`${num} sinif`);
+    }
+  }
+  return Array.from(variants);
 }
 
 export interface PaginationParams {
@@ -266,13 +287,24 @@ export function useQuestionBankList(
         query = query.in('question_ratings.issue_type', ['error', 'confusing']);
       }
       if (filters.subject && filters.subject !== 'all') {
-        query = query.eq('subject', filters.subject);
+        const subj = filters.subject.trim();
+        query = query.or(`subject.eq.${subj},and(subject.is.null,category.ilike.%${subj}%)`);
       }
-      if (filters.grade && filters.grade !== 'all') {
-        query = query.eq('grade', filters.grade);
+      if (filters.grades && filters.grades.length > 0) {
+        const variants = buildGradeVariants(filters.grades);
+        if (variants.length > 0) {
+          query = query.in('grade', variants);
+        }
+      } else if (filters.grade && filters.grade !== 'all') {
+        const variants = buildGradeVariants([filters.grade]);
+        query = query.in('grade', variants);
       }
       if (filters.topic && filters.topic !== 'all') {
-        query = query.eq('topic', filters.topic);
+        const tp = filters.topic.trim();
+        query = query.or(`topic.eq.${tp},and(topic.is.null,category.eq.${tp})`);
+      }
+      if (filters.created_after) {
+        query = query.gte('created_at', filters.created_after);
       }
       if (filters.curriculum_standard?.trim()) {
         query = query.ilike('curriculum_standard', `%${filters.curriculum_standard.trim()}%`);
@@ -951,11 +983,15 @@ export interface BankTopicSummary {
 }
 
 /**
- * Sual Bankında mövcud olan unikal fənləri, sinifləri və mövzuları qaytarır (filtrlər üçün).
+ * Sual Bankında mövcud olan unikal fənləri, fənn saylarını, sinifləri və mövzuları qaytarır.
  */
-export function useBankCurriculumMeta(subject?: string, grade?: string) {
+export function useBankCurriculumMeta(subject?: string, gradeOrGrades?: string | string[]) {
+  const gradeKey = Array.isArray(gradeOrGrades)
+    ? gradeOrGrades.join(',')
+    : gradeOrGrades || 'all';
+
   return useQuery({
-    queryKey: ['question-bank-curriculum-meta', subject || 'all', grade || 'all'],
+    queryKey: ['question-bank-curriculum-meta', subject || 'all', gradeKey],
     queryFn: async () => {
       const { data, error } = await supabase
         .from('question_bank')
@@ -966,16 +1002,34 @@ export function useBankCurriculumMeta(subject?: string, grade?: string) {
       const rows = data || [];
 
       const subjects = new Set<string>();
+      const subjectCounts: Record<string, number> = {};
       const grades = new Set<string>();
       const topics = new Set<string>();
       const standards = new Set<string>();
 
+      const selectedGradesList = Array.isArray(gradeOrGrades)
+        ? gradeOrGrades
+        : gradeOrGrades && gradeOrGrades !== 'all'
+          ? [gradeOrGrades]
+          : [];
+      const gradeVariants = new Set(buildGradeVariants(selectedGradesList));
+
       for (const row of rows) {
-        if (row.subject) subjects.add(row.subject);
+        const inferredSubj = row.subject || null;
+        if (inferredSubj) {
+          subjects.add(inferredSubj);
+          subjectCounts[inferredSubj] = (subjectCounts[inferredSubj] || 0) + 1;
+        }
         if (row.grade) grades.add(row.grade);
 
-        const matchSub = !subject || subject === 'all' || row.subject === subject;
-        const matchGrade = !grade || grade === 'all' || row.grade === grade;
+        const matchSub =
+          !subject ||
+          subject === 'all' ||
+          row.subject === subject ||
+          (!row.subject && row.category?.toLowerCase().includes(subject.toLowerCase()));
+        const matchGrade =
+          gradeVariants.size === 0 || (row.grade ? gradeVariants.has(row.grade) : false);
+
         if (matchSub && matchGrade) {
           const t = row.topic || row.category;
           if (t) topics.add(t);
@@ -985,6 +1039,7 @@ export function useBankCurriculumMeta(subject?: string, grade?: string) {
 
       return {
         subjects: Array.from(subjects).sort((a, b) => a.localeCompare(b, 'az')),
+        subjectCounts,
         grades: Array.from(grades).sort((a, b) => {
           const na = parseInt(a, 10);
           const nb = parseInt(b, 10);
@@ -1000,16 +1055,19 @@ export function useBankCurriculumMeta(subject?: string, grade?: string) {
 }
 
 /**
- * İmtahan Konstruktoru üçün seçilmiş Fənn + Sinif üzrə Sual Bankı suallarını
- * və mövzu üzrə canlı statistikanı qaytarır.
+ * İmtahan Konstruktoru üçün seçilmiş Fənn + Sinif(lər) üzrə Sual Bankı suallarını qaytarır.
  */
 export function useBankQuestionsForBuilder(
   subject?: string,
-  grade?: string,
+  gradeOrGrades?: string | string[],
   enabled: boolean = true
 ) {
+  const gradeKey = Array.isArray(gradeOrGrades)
+    ? gradeOrGrades.join(',')
+    : gradeOrGrades || 'all';
+
   return useQuery({
-    queryKey: ['question-bank-builder', subject || 'all', grade || 'all'],
+    queryKey: ['question-bank-builder', subject || 'all', gradeKey],
     enabled,
     queryFn: async () => {
       let query = supabase
@@ -1019,19 +1077,26 @@ export function useBankQuestionsForBuilder(
            category, difficulty, difficulty_level, bloom_level, tags, title, weight,
            matching_pairs, sequence_items, fill_blank_template, numerical_answer,
            numerical_tolerance, question_image_url, subject, grade, topic,
-           curriculum_standard, essay_rubric, sample_answer, answer_lines`
+           curriculum_standard, essay_rubric, sample_answer, answer_lines, created_at`
         )
+        .order('created_at', { ascending: false })
         .range(0, 1999);
 
       if (subject && subject !== 'all') {
-        query = query.eq('subject', subject);
+        const subj = subject.trim();
+        query = query.or(`subject.eq.${subj},and(subject.is.null,category.ilike.%${subj}%)`);
       }
-      if (grade && grade !== 'all') {
-        const gradeNum = parseInt(grade, 10);
-        if (!isNaN(gradeNum)) {
-          query = query.or(`grade.eq.${grade},grade.eq.${gradeNum}-ci sinif,grade.eq.${gradeNum}`);
-        } else {
-          query = query.eq('grade', grade);
+
+      const selectedGradesList = Array.isArray(gradeOrGrades)
+        ? gradeOrGrades
+        : gradeOrGrades && gradeOrGrades !== 'all'
+          ? [gradeOrGrades]
+          : [];
+
+      if (selectedGradesList.length > 0) {
+        const variants = buildGradeVariants(selectedGradesList);
+        if (variants.length > 0) {
+          query = query.in('grade', variants);
         }
       }
 

@@ -283,3 +283,112 @@ export function findSwapCandidate(
   }
   return null;
 }
+
+// ─── KSQ.az Style Row-by-Row Custom Plan ("Planı özüm düzəldim") ─────────────
+
+export interface QuestionRowPlanItem {
+  level: 'I' | 'II' | 'III' | 'IV';
+  questionType: string;
+  points: number;
+}
+
+export interface RowPlanShortfall {
+  rowIndex: number;
+  level: 'I' | 'II' | 'III' | 'IV';
+  questionType: string;
+  points: number;
+}
+
+/**
+ * Standart KSQ/BSQ paylanmasına (I: 20%, II: 30%, III: 30%, IV: 20% = 100 bal)
+ * uyğun sətir-sətir imtahan planı qurur.
+ */
+export function buildDefaultRowPlan(count: number): QuestionRowPlanItem[] {
+  const safeCount = Math.max(1, Math.min(40, count));
+  const c1 = Math.max(1, Math.round(safeCount * 0.2));
+  const c2 = Math.max(1, Math.round(safeCount * 0.3));
+  const c3 = Math.max(0, Math.round(safeCount * 0.3));
+  const c4 = Math.max(0, safeCount - c1 - c2 - c3);
+
+  const levels: Array<'I' | 'II' | 'III' | 'IV'> = [
+    ...Array<'I'>(c1).fill('I'),
+    ...Array<'II'>(c2).fill('II'),
+    ...Array<'III'>(c3).fill('III'),
+    ...Array<'IV'>(c4).fill('IV'),
+  ].slice(0, safeCount);
+
+  while (levels.length < safeCount) levels.push('II');
+
+  // Target total 100 points distributed cleanly across rows
+  const basePts = Math.floor(100 / safeCount);
+  let rem = 100 - basePts * safeCount;
+
+  return levels.map((lvl, idx) => {
+    const extra = rem > 0 ? 1 : 0;
+    if (rem > 0) rem--;
+    const defaultType =
+      lvl === 'IV' && idx === safeCount - 1 && safeCount >= 8 ? 'short_answer' : 'multiple_choice';
+    return {
+      level: lvl,
+      questionType: defaultType,
+      points: basePts + extra,
+    };
+  });
+}
+
+/**
+ * Sətir-sətir ("Planı özüm düzəldim") planına əsasən seçilmiş mövzulardan
+ * sual bankından sualları yığır; tapılmayan sətirləri `shortfalls` kimi qaytarır.
+ */
+export function assembleExamFromRowPlan(
+  bankQuestions: QuestionBankItem[],
+  selectedTopics: string[],
+  rowPlan: QuestionRowPlanItem[],
+  seed = Date.now()
+): {
+  questions: PrintableQuestion[];
+  shortfalls: RowPlanShortfall[];
+} {
+  const topicSet = new Set(selectedTopics);
+  const pool = deterministicShuffle(
+    topicSet.size > 0
+      ? bankQuestions.filter((q) => topicSet.has(getBankItemTopic(q)))
+      : bankQuestions,
+    seed
+  );
+
+  const usedIds = new Set<string>();
+  const questions: PrintableQuestion[] = [];
+  const shortfalls: RowPlanShortfall[] = [];
+
+  rowPlan.forEach((row, idx) => {
+    const matchExact = pool.find(
+      (q) =>
+        !usedIds.has(q.id) &&
+        getBankItemLevel(q) === row.level &&
+        (row.questionType === 'all' || q.question_type === row.questionType)
+    );
+    const matchType =
+      matchExact ??
+      pool.find(
+        (q) =>
+          !usedIds.has(q.id) &&
+          (row.questionType === 'all' || q.question_type === row.questionType)
+      );
+    const matchAny = matchType ?? pool.find((q) => !usedIds.has(q.id));
+
+    if (matchAny) {
+      usedIds.add(matchAny.id);
+      questions.push(bankItemToPrintableQuestion(matchAny, row.points));
+    } else {
+      shortfalls.push({
+        rowIndex: idx,
+        level: row.level,
+        questionType: row.questionType,
+        points: row.points,
+      });
+    }
+  });
+
+  return { questions, shortfalls };
+}

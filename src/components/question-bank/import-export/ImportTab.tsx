@@ -168,7 +168,7 @@ export function ImportTab({
         <Alert variant="destructive" className="py-2 shrink-0">
           <AlertTriangle className="h-4 w-4" />
           <AlertDescription className="text-xs">
-            <strong>{importStats.invalid} sual</strong> xətalıdır (qırmızı sətirlər) və avtomatik kənarlaşdırılacaq. Onları idxal etmək üçün zəhmət olmasa ləğv edib cədvəldə düzəldin.
+            <strong>{importStats.invalid} sual</strong> xətalıdır və düzəldilmədikcə idxal edilməyəcək. Xətalı sualları görmək üçün aşağıdakı cədvəldə <strong>&ldquo;xətalı&rdquo;</strong> filtrinə klikləyin — hər sualın altında xəta səbəbi qeyd olunub.
           </AlertDescription>
         </Alert>
       )}
