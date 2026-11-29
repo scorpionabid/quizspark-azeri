@@ -60,7 +60,21 @@ Migration files go in [supabase/migrations/](supabase/migrations/) with the nami
 
 ## Question Import Rules (sual importu)
 
-Detailed agent rules also live in [AGENTS.md](AGENTS.md). Summary:
+Detailed, mandatory agent rules live in [AGENTS.md](AGENTS.md). Summary:
+
+**Modules** — `src/utils/parsers/`: `parser-utils.ts` (encoding, format detection, text
+normalization, metadata), `markdown-parser.ts` (orchestrator + file frontmatter + `hoistTipLines`),
+`markdown-format-parsers.ts` (Format 1 `# heading`, Format 2 numbered), `markdown-block-parser.ts`
+(separated / one-line / single block), `markdown-type-parsers.ts` (matching, ordering, fill_blank,
+numerical, code), `markdown-utils.ts` (shared regexes + warning factories),
+`moodle-xml-parser.ts`. Barrel: `src/utils/import-parsers.ts`. UI/flow:
+`src/hooks/useImportPreview.ts`, `src/components/question-bank/import-export/`,
+`src/components/question-bank/import-preview/utils.ts` (`isValidQuestion`).
+
+**Pipeline** — `readFileWithEncoding` → `detectFormat` → parser → `hydrateEmbeddedImages`
+(both Moodle XML and Markdown) → preview → `isValidQuestion` (only questions without `error`) →
+`formatQuestionsForImport` → Supabase. Files are always decoded with `readFileWithEncoding`
+(UTF-8/UTF-16 BOM, `windows-1254` fallback) — never `file.text()` inside a parser.
 
 **Supported formats** — `src/utils/parsers/`:
 - **Moodle XML** — all types (multichoice, shortanswer, essay, matching, numerical, cloze) + embedded images.
@@ -80,7 +94,10 @@ Detailed agent rules also live in [AGENTS.md](AGENTS.md). Summary:
 | quality | `keyfiyyət`, `quality` | `0–1` (`85` → `0.85`) |
 | weight | `çəki`, `bal`, `weight` | number |
 
-Level mapping: `sadə/asan → I`, `orta → II`, `mürəkkəb/yüksək → III`, `çətin → IV`.
+Level mapping — two mechanisms, do not mix them: Markdown/metadata uses
+`normalizeDifficultyLevel` (`I ← i|1|easy|asan|remembering`, `II ← ii|2|medium|orta|understanding|applying`,
+`III ← iii|3|hard|çətin|analyzing`, `IV ← iv|4|very_hard|expert|evaluating|creating`), while Moodle XML uses
+`LEVEL_ALIASES` (`sadə/asan/1 → I`, `orta/2 → II`, `mürəkkəb/yüksək/3 → III`, `çətin/4 → IV`).
 XML `<qtimetadata>` is read as well. `usage_count` / `feedback_enabled` are system fields — never import them.
 
 **Images** — base64 `data:image/...` is uploaded by `hydrateEmbeddedImages()`
@@ -95,5 +112,8 @@ restores spaces lost at HTML tag boundaries (`verir.Sual` → `verir. Sual`), st
 **Validation** — open types (essay, short_answer) do not require options and must not produce
 `no_options` / `missing_answer` warnings. Do not default every Markdown block to `multiple_choice`.
 
-**Round-trip** — Markdown export must stay importable: `Fənn:`/`Sinif:` header, `Mövzu:`, `Çəki:`,
-`İzahat:`, `Şəkil:` lines, no `---` separators, options directly under the `#` heading.
+**Round-trip** — Markdown export must stay importable: optional `---`/`Fənn:`/`Sinif:`/`---`
+frontmatter, `Tip:` line only for non-default types, options directly under the `#` heading,
+blocks separated by `\n\n---\n\n`, metadata order `Cavab:`, `Mövzu:`, `Kateqoriya:`, `Standart:`,
+`Səviyyə:`, `Çətinlik:`, `Çəki:`, `Bloom:`, `Taqlar:`, `Meyarlar:`, `Nümunə cavab:`, `Sətir:`,
+`İpucu:`, `İzahat:`, `Şəkil:`.
