@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Dialog,
   DialogContent,
@@ -21,6 +22,8 @@ import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BookOpen, Clock, X, Sparkles } from "lucide-react";
 import { toast } from "sonner";
+import { useCreateQuiz } from "@/hooks/useQuizzes";
+import { useBulkCreateQuestions } from "@/hooks/useQuestions";
 
 interface Question {
   id: string;
@@ -50,6 +53,9 @@ export function CreateQuizFromBank({
   onRemoveQuestion,
   onQuizCreated,
 }: CreateQuizFromBankProps) {
+  const navigate = useNavigate();
+  const createQuiz = useCreateQuiz();
+  const bulkCreateQuestions = useBulkCreateQuestions();
   const [quizTitle, setQuizTitle] = useState("");
   const [quizDescription, setQuizDescription] = useState("");
   const [timeLimit, setTimeLimit] = useState("15");
@@ -96,44 +102,62 @@ export function CreateQuizFromBank({
     setIsCreating(true);
 
     try {
-      // Create quiz object that can be stored/used
-      const quiz = {
-        id: crypto.randomUUID(),
-        title: quizTitle,
-        description: quizDescription,
-        timeLimit: parseInt(timeLimit),
-        questions: selectedQuestions.map((q, index) => ({
-          id: q.id,
-          order: index + 1,
-          question: q.question_text,
-          type: q.question_type,
-          options: parseOptions(q.options),
-          correctAnswer: q.correct_answer,
-          explanation: q.explanation,
-          category: q.category,
-          difficulty: q.difficulty,
-          bloomLevel: q.bloom_level,
-        })),
-        createdAt: new Date().toISOString(),
-        questionCount: selectedQuestions.length,
-      };
+      const inferredSubject =
+        selectedQuestions.find((q) => q.category)?.category || "Ümumi";
 
-      // Store in localStorage for now (can be integrated with database later)
-      const existingQuizzes = JSON.parse(
-        localStorage.getItem("createdQuizzes") || "[]"
-      );
-      existingQuizzes.push(quiz);
-      localStorage.setItem("createdQuizzes", JSON.stringify(existingQuizzes));
+      const createdQuiz = await createQuiz.mutateAsync({
+        title: quizTitle.trim(),
+        description: quizDescription.trim() || null,
+        subject: inferredSubject,
+        grade: null,
+        difficulty: "medium",
+        duration: parseInt(timeLimit, 10) || 15,
+        is_public: true,
+        is_published: true,
+        shuffle_questions: false,
+        show_feedback: true,
+        feedback_timing: "after_quiz",
+        pass_percentage: 60,
+        attempts_limit: null,
+        available_from: null,
+        available_to: null,
+        time_bonus_enabled: false,
+        time_penalty_enabled: false,
+        auto_advance: false,
+        access_password: null,
+        strict_mode: false,
+        allow_backtracking: true,
+        questions_per_page: 1,
+        allow_bookmarks: true,
+        show_question_nav: true,
+        enable_calculator: false,
+        enable_periodic_table: false,
+        enable_scratchpad: false,
+        background_image_url: null,
+      });
 
-      toast.success(`"${quizTitle}" quiz-i ${selectedQuestions.length} sualla yaradıldı!`);
-      
-      // Reset form
+      const dbQuestions = selectedQuestions.map((q, index) => ({
+        quiz_id: createdQuiz.id,
+        question_text: q.question_text,
+        question_type: q.question_type || "multiple_choice",
+        options: parseOptions(q.options),
+        correct_answer: q.correct_answer,
+        explanation: q.explanation || null,
+        order_index: index,
+        bank_question_id: q.id,
+      }));
+
+      await bulkCreateQuestions.mutateAsync(dbQuestions);
+
+      toast.success(`"${quizTitle}" quiz-i ${selectedQuestions.length} sualla bazada yaradıldı!`);
+
       setQuizTitle("");
       setQuizDescription("");
       setTimeLimit("15");
-      
+
       onQuizCreated();
       onOpenChange(false);
+      navigate(`/quiz/${createdQuiz.id}`);
     } catch (error) {
       console.error("Error creating quiz:", error);
       toast.error("Quiz yaratmaq mümkün olmadı");

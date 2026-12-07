@@ -91,32 +91,41 @@ async function hydrateEmbeddedImages(
     return url;
   };
 
-  // Process sequentially so progress is predictable
-  const updated: PreviewQuestion[] = [];
-  for (const q of questions) {
-    const next = { ...q };
+  // Process in parallel batches of 5 for faster bulk image hydration
+  const CONCURRENCY = 5;
+  const updated: PreviewQuestion[] = [...questions];
+  for (let start = 0; start < updated.length; start += CONCURRENCY) {
+    const slice = updated.slice(start, start + CONCURRENCY);
+    const hydratedSlice = await Promise.all(
+      slice.map(async (q) => {
+        const next = { ...q };
 
-    if (next.question_image_url?.startsWith('data:')) {
-      next.question_image_url = await getOrUpload(next.question_image_url);
-    }
-
-    if (next.option_images) {
-      const uploadedOpts: Record<number, string> = {};
-      for (const [idxStr, uri] of Object.entries(
-        next.option_images as Record<string, string>,
-      )) {
-        const idx = Number(idxStr);
-        if (uri.startsWith('data:')) {
-          const url = await getOrUpload(uri);
-          if (url) uploadedOpts[idx] = url;
-        } else {
-          uploadedOpts[idx] = uri;
+        if (next.question_image_url?.startsWith('data:')) {
+          next.question_image_url = await getOrUpload(next.question_image_url);
         }
-      }
-      next.option_images = Object.keys(uploadedOpts).length ? uploadedOpts : null;
-    }
 
-    updated.push(next);
+        if (next.option_images) {
+          const uploadedOpts: Record<number, string> = {};
+          for (const [idxStr, uri] of Object.entries(
+            next.option_images as Record<string, string>,
+          )) {
+            const idx = Number(idxStr);
+            if (uri.startsWith('data:')) {
+              const url = await getOrUpload(uri);
+              if (url) uploadedOpts[idx] = url;
+            } else {
+              uploadedOpts[idx] = uri;
+            }
+          }
+          next.option_images = Object.keys(uploadedOpts).length ? uploadedOpts : null;
+        }
+
+        return next;
+      }),
+    );
+    for (let j = 0; j < hydratedSlice.length; j++) {
+      updated[start + j] = hydratedSlice[j];
+    }
   }
 
   const dedupNote = dedupCount > 0 ? ` (${dedupCount} dublikat keçildi)` : '';
@@ -291,37 +300,47 @@ export function useImportPreview(): UseImportPreviewReturn {
 
     try {
       const checkCount = importPreview.length;
-      if (checkCount > 20) {
-        const proceed = window.confirm(`Diqqət: Sistemdə ${checkCount} sual mövcuddur. Onların hamısını eyni anda dublikat yoxlamasından keçirmək çox vaxt apara bilər. Davam etmək istəyirsiniz?`);
-        if (!proceed) {
-          setIsCheckingDuplicates(false);
-          return;
-        }
-      }
+      toast.info(`${checkCount} sual üçün sürətli dublikat yoxlanışı aparılır...`);
 
-      const updatedPreview = [...importPreview];
-      toast.info(`${checkCount} sual üçün dublikat yoxlanışı aparılır...`);
+      const existingSet = new Set<string>();
+      const rawTexts = Array.from(
+        new Set(importPreview.map((q) => q.question_text.trim()).filter(Boolean))
+      );
 
-      for (let i = 0; i < checkCount; i++) {
-        const q = updatedPreview[i];
-        const { data, error } = await supabase.functions.invoke('question-bank', {
-          body: {
-            action: 'search',
-            searchQuery: q.question_text,
-            filters: { type: q.question_type },
-          },
-        });
-
-        if (!error && data.results && data.results.length > 0) {
-          const bestMatch = data.results[0];
-          if (bestMatch.question_text.toLowerCase().trim() === q.question_text.toLowerCase().trim()) {
-            updatedPreview[i] = { ...q, potential_duplicate: true };
+      // Query in chunks of 50 directly against question_bank
+      const CHUNK_SIZE = 50;
+      for (let i = 0; i < rawTexts.length; i += CHUNK_SIZE) {
+        const chunk = rawTexts.slice(i, i + CHUNK_SIZE);
+        const { data, error } = await supabase
+          .from('question_bank')
+          .select('question_text')
+          .in('question_text', chunk);
+        if (!error && data) {
+          for (const row of data) {
+            if (row.question_text) {
+              existingSet.add(row.question_text.toLowerCase().trim());
+            }
           }
         }
       }
 
+      // Also detect duplicates within the same import batch
+      const seenInBatch = new Set<string>();
+      let dupCount = 0;
+      const updatedPreview = importPreview.map((q) => {
+        const norm = q.question_text.toLowerCase().trim();
+        const isDup = existingSet.has(norm) || seenInBatch.has(norm);
+        seenInBatch.add(norm);
+        if (isDup) dupCount++;
+        return isDup ? { ...q, potential_duplicate: true } : { ...q, potential_duplicate: false };
+      });
+
       setImportPreview(updatedPreview);
-      toast.success('Dublikat yoxlanışı tamamlandı.');
+      toast.success(
+        dupCount > 0
+          ? `Yoxlanış tamamlandı: ${dupCount} dublikat aşkarlandı.`
+          : 'Dublikat aşkarlanmadı.'
+      );
     } catch (err) {
       console.error('Duplicate check error:', err);
       toast.error('Dublikat yoxlanışı zamanı xəta baş verdi');

@@ -1,4 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { toast } from 'sonner';
 import { TableCell } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,7 +19,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { Trash2, AlertTriangle, Pencil, X, Check, Eye, Copy, Plus, Minus } from 'lucide-react';
+import { Trash2, AlertTriangle, Pencil, X, Check, Eye, Copy, Plus, Minus, ImagePlus, Loader2 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { PreviewQuestion } from '@/utils/parsers/types';
 import { ParseWarning } from '@/utils/parsers/types';
@@ -51,6 +53,32 @@ export function QuestionTableRow({
 }: QuestionTableRowProps) {
   const [localDraft, setLocalDraft] = useState<PreviewQuestion | null>(null);
   const [isCopied, setIsCopied] = useState(false);
+  const [isUploadingImg, setIsUploadingImg] = useState(false);
+  const imgInputRef = useRef<HTMLInputElement>(null);
+
+  const handleQuickImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingImg(true);
+    try {
+      const ext = file.name.split('.').pop() || 'png';
+      const fileName = `${crypto.randomUUID()}.${ext}`;
+      const { data, error } = await supabase.storage
+        .from('question-images')
+        .upload(fileName, file);
+      if (error) throw error;
+      const {
+        data: { publicUrl },
+      } = supabase.storage.from('question-images').getPublicUrl(data.path);
+      onSave(globalIdx, { ...q, question_image_url: publicUrl });
+      toast.success('Şəkil suala əlavə edildi');
+    } catch {
+      toast.error('Şəkil yüklənə bilmədi');
+    } finally {
+      setIsUploadingImg(false);
+      e.target.value = '';
+    }
+  };
 
   const handleCopy = () => {
     navigator.clipboard.writeText(q.question_text || '');
@@ -520,6 +548,33 @@ export function QuestionTableRow({
                 </TooltipTrigger>
                 <TooltipContent>Redaktə et</TooltipContent>
               </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className={`h-7 w-7 ${q.question_image_url ? 'text-emerald-600' : 'text-muted-foreground hover:text-primary'}`}
+                    onClick={() => imgInputRef.current?.click()}
+                    disabled={isUploadingImg}
+                  >
+                    {isUploadingImg ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ImagePlus className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {q.question_image_url ? 'Şəkli dəyişdir' : 'Şəkil əlavə et'}
+                </TooltipContent>
+              </Tooltip>
+              <input
+                ref={imgInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleQuickImageUpload}
+                className="hidden"
+              />
               {onView && (
                 <Tooltip>
                   <TooltipTrigger asChild>
