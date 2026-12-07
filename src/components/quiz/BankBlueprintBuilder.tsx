@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Plus,
   Trash2,
+  Eye,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,12 +25,16 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ALL_SCHOOL_SUBJECTS, SCHOOL_GRADES } from '@/lib/constants/subjects';
+import { QuestionBankItem } from '@/hooks/useQuestionBank';
 import {
   BankTopicStats,
   TopicBlueprintSlot,
   QuestionRowPlanItem,
   buildDefaultRowPlan,
+  getBankItemLevel,
+  getBankItemTopic,
 } from '@/utils/examBlueprint';
+import { getQuestionTypeLabelAz } from '@/utils/assessmentSpec';
 
 // ─── 1. KSQ.AZ Style 2-Column Subject + Multi-Grade + Topics Selector ────────
 
@@ -48,6 +53,8 @@ interface KsqTopicSelectorProps {
   selectedSlots: TopicBlueprintSlot[];
   onToggleTopic: (stat: BankTopicStats) => void;
   onSelectAllTopics: () => void;
+  bankQuestions?: QuestionBankItem[];
+  onToggleManualQuestion?: (stat: BankTopicStats, questionId: string) => void;
 }
 
 export function KsqTopicSelector({
@@ -65,8 +72,12 @@ export function KsqTopicSelector({
   selectedSlots,
   onToggleTopic,
   onSelectAllTopics,
+  bankQuestions = [],
+  onToggleManualQuestion,
 }: KsqTopicSelectorProps) {
+  const [expandedTopic, setExpandedTopic] = useState<string | null>(null);
   const selectedTopicsSet = new Set(selectedSlots.map((s) => s.topic));
+  const slotByTopic = new Map(selectedSlots.map((s) => [s.topic, s]));
 
   // Show subjects with questions first, then remaining standard school subjects
   const orderedSubjects = Array.from(
@@ -209,56 +220,146 @@ export function KsqTopicSelector({
             <div className="divide-y divide-academic-line/70 rounded-xl border border-academic-line overflow-hidden">
               {topicStats.map((stat) => {
                 const isSelected = selectedTopicsSet.has(stat.topic);
+                const slot = slotByTopic.get(stat.topic);
+                const manualIds = slot?.selectedQuestionIds ?? [];
+                const isExpanded = expandedTopic === stat.topic;
+                const topicQuestions = isExpanded
+                  ? bankQuestions.filter((q) => getBankItemTopic(q) === stat.topic)
+                  : [];
+
                 return (
-                  <div
-                    key={stat.topic}
-                    onClick={() => onToggleTopic(stat)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onToggleTopic(stat);
-                      }
-                    }}
-                    className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 cursor-pointer transition-colors ${
-                      isSelected
-                        ? 'bg-academic-soft/50'
-                        : 'bg-card hover:bg-academic-surface/60'
-                    }`}
-                  >
-                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                      <Checkbox
-                        checked={isSelected}
-                        onCheckedChange={() => onToggleTopic(stat)}
-                        onClick={(e) => e.stopPropagation()}
-                        className="mt-0.5 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <span className="text-sm font-medium text-foreground block leading-snug">
-                          {stat.topic}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-muted-foreground tabular-nums">
-                          {(['I', 'II', 'III', 'IV'] as const).map((lvl) =>
-                            stat.levelCounts[lvl] > 0 ? (
-                              <span key={lvl} className="rounded bg-muted px-1.5 py-0.5">
-                                {lvl}: {stat.levelCounts[lvl]}
+                  <div key={stat.topic} className="bg-card">
+                    <div
+                      onClick={() => onToggleTopic(stat)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onToggleTopic(stat);
+                        }
+                      }}
+                      className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-academic-soft/50'
+                          : 'bg-card hover:bg-academic-surface/60'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        <Checkbox
+                          checked={isSelected}
+                          onCheckedChange={() => onToggleTopic(stat)}
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-0.5 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <span className="text-sm font-medium text-foreground block leading-snug">
+                            {stat.topic}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-muted-foreground tabular-nums">
+                            {(['I', 'II', 'III', 'IV'] as const).map((lvl) =>
+                              stat.levelCounts[lvl] > 0 ? (
+                                <span key={lvl} className="rounded bg-muted px-1.5 py-0.5">
+                                  {lvl}: {stat.levelCounts[lvl]}
+                                </span>
+                              ) : null
+                            )}
+                            {manualIds.length > 0 && (
+                              <span className="rounded bg-academic-accent/15 text-academic-accent font-semibold px-1.5 py-0.5">
+                                {manualIds.length} əllə seçilib
                               </span>
-                            ) : null
-                          )}
-                          {stat.standards.slice(0, 2).map((std) => (
-                            <span key={std} className="inline-flex items-center gap-0.5 font-mono">
-                              <Hash className="h-2.5 w-2.5" />
-                              {std}
-                            </span>
-                          ))}
+                            )}
+                            {stat.standards.slice(0, 2).map((std) => (
+                              <span key={std} className="inline-flex items-center gap-0.5 font-mono">
+                                <Hash className="h-2.5 w-2.5" />
+                                {std}
+                              </span>
+                            ))}
+                          </div>
                         </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {bankQuestions.length > 0 && onToggleManualQuestion && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedTopic((prev) =>
+                                prev === stat.topic ? null : stat.topic
+                              );
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                              isExpanded
+                                ? 'border-academic-accent bg-academic-accent text-white'
+                                : 'border-academic-line bg-card text-foreground hover:border-academic-accent'
+                            }`}
+                            title="Mövzu daxilindəki suallara bax və seç"
+                          >
+                            <Eye className="h-3 w-3" />
+                            Suallara bax
+                          </button>
+                        )}
+                        <span className="rounded-lg bg-academic-soft px-2.5 py-1 text-xs font-semibold text-academic-accent tabular-nums">
+                          bankda {stat.count}
+                        </span>
                       </div>
                     </div>
 
-                    <span className="rounded-lg bg-academic-soft px-2.5 py-1 text-xs font-semibold text-academic-accent tabular-nums shrink-0">
-                      bankda {stat.count}
-                    </span>
+                    {isExpanded && onToggleManualQuestion && (
+                      <div className="border-t border-academic-line/60 bg-academic-surface/40 px-3.5 py-2.5 space-y-2">
+                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                          <span>
+                            Bu mövzudakı suallar ({topicQuestions.length}) — istədiklərinizi işarələyin (işarələməsəniz avtomatik seçilər):
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedTopic(null)}
+                            className="font-semibold text-academic-accent hover:underline"
+                          >
+                            Bağla
+                          </button>
+                        </div>
+                        <div className="max-h-[260px] overflow-y-auto divide-y divide-academic-line/50 rounded-lg border border-academic-line bg-card">
+                          {topicQuestions.map((q) => {
+                            const qChecked = manualIds.includes(q.id);
+                            const qLvl = getBankItemLevel(q);
+                            return (
+                              <label
+                                key={q.id}
+                                className={`flex items-start gap-2.5 px-3 py-2 text-xs cursor-pointer transition-colors ${
+                                  qChecked ? 'bg-academic-soft/40' : 'hover:bg-academic-surface/40'
+                                }`}
+                              >
+                                <Checkbox
+                                  checked={qChecked}
+                                  onCheckedChange={() => onToggleManualQuestion(stat, q.id)}
+                                  className="mt-0.5"
+                                />
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <Badge variant="outline" className="text-[10px]">
+                                      Səv. {qLvl}
+                                    </Badge>
+                                    <Badge variant="outline" className="text-[10px]">
+                                      {getQuestionTypeLabelAz(q.question_type)}
+                                    </Badge>
+                                    {q.grade && (
+                                      <Badge variant="outline" className="text-[10px]">
+                                        {q.grade}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <p className="text-foreground/90 line-clamp-2">
+                                    {q.question_text}
+                                  </p>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

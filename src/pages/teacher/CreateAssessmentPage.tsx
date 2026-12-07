@@ -86,6 +86,7 @@ import {
   getBankItemTopic,
 } from '@/utils/examBlueprint';
 import { QuestionSwapDialog } from '@/components/quiz/QuestionSwapDialog';
+import { BankAddQuestionsDialog } from '@/components/quiz/BankAddQuestionsDialog';
 import {
   getQuestionTypeLabelAz,
   normalizeDifficultyLevel,
@@ -428,6 +429,7 @@ export default function CreateAssessmentPage() {
   const [selectedRecentIds, setSelectedRecentIds] = useState<string[]>([]);
   const [expandedBatchIds, setExpandedBatchIds] = useState<Record<string, boolean>>({});
   const [swapTargetIdx, setSwapTargetIdx] = useState<number | null>(null);
+  const [showAddFromBankDialog, setShowAddFromBankDialog] = useState<boolean>(false);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(paramType || paramSource || paramRecent ? 2 : 1);
 
   // Step 1 & 2: Grade(s) & Subject(s)
@@ -569,6 +571,39 @@ export default function CreateAssessmentPage() {
           questionTypeFilter: 'all',
         },
       ];
+    });
+  };
+
+  const handleToggleManualTopicQuestion = (stat: BankTopicStats, questionId: string) => {
+    setBlueprintSlots((prev) => {
+      const existing = prev.find((s) => s.topic === stat.topic);
+      if (!existing) {
+        return [
+          ...prev,
+          {
+            topic: stat.topic,
+            count: 1,
+            pointsPerQuestion: Math.max(1, Math.round(stat.avgWeight) || 10),
+            useBankWeight: false,
+            difficultyFilter: 'balanced',
+            questionTypeFilter: 'all',
+            selectedQuestionIds: [questionId],
+          },
+        ];
+      }
+      const currentIds = existing.selectedQuestionIds ?? [];
+      const nextIds = currentIds.includes(questionId)
+        ? currentIds.filter((id) => id !== questionId)
+        : [...currentIds, questionId];
+      return prev.map((s) =>
+        s.topic === stat.topic
+          ? {
+              ...s,
+              selectedQuestionIds: nextIds,
+              count: nextIds.length > 0 ? nextIds.length : s.count,
+            }
+          : s
+      );
     });
   };
 
@@ -1910,6 +1945,8 @@ export default function CreateAssessmentPage() {
                 selectedSlots={blueprintSlots}
                 onToggleTopic={handleToggleBankTopic}
                 onSelectAllTopics={handleSelectAllBankTopics}
+                bankQuestions={bankQuestions}
+                onToggleManualQuestion={handleToggleManualTopicQuestion}
               />
             ) : (
               <div className="academic-card p-5 space-y-4">
@@ -2499,16 +2536,28 @@ export default function CreateAssessmentPage() {
 
                 <div className="flex flex-wrap items-center gap-2">
                   {rawBankQuestions.length > 0 && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={handleAppendRecentQuestions}
-                      className="gap-1.5 rounded-xl border-academic-line"
-                      title="Sual bankına son yüklənən sualları bu imtahana əlavə et"
-                    >
-                      <Clock className="h-3.5 w-3.5 text-academic-accent" />
-                      Son yüklənənləri əlavə et
-                    </Button>
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowAddFromBankDialog(true)}
+                        className="gap-1.5 rounded-xl border-academic-line"
+                        title="Sual Bankından istənilən mövzu üzrə əlavə sual seç"
+                      >
+                        <Plus className="h-3.5 w-3.5 text-academic-accent" />
+                        Bankdan sual əlavə et
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleAppendRecentQuestions}
+                        className="gap-1.5 rounded-xl border-academic-line"
+                        title="Sual bankına son yüklənən sualları bu imtahana əlavə et"
+                      >
+                        <Clock className="h-3.5 w-3.5 text-academic-accent" />
+                        Son yüklənənləri əlavə et
+                      </Button>
+                    </>
                   )}
                   {totalStep4Points !== 100 && (
                     <Button
@@ -2962,6 +3011,25 @@ export default function CreateAssessmentPage() {
           </div>
         )}
       </div>
+
+      <BankAddQuestionsDialog
+        open={showAddFromBankDialog}
+        onOpenChange={setShowAddFromBankDialog}
+        bankQuestions={rawBankQuestions}
+        usedBankIds={
+          new Set(
+            questions.map((q) => q.bank_question_id).filter((id): id is string => Boolean(id))
+          )
+        }
+        onAddQuestions={(items) => {
+          const added = items.map((q) => ({
+            ...bankItemToPrintableQuestion(q, q.weight ?? 10),
+            subjectLabel: q.subject ?? undefined,
+          }));
+          setQuestions((prev) => [...prev, ...added]);
+          toast.success(`${added.length} sual imtahana əlavə edildi`);
+        }}
+      />
 
       <QuestionSwapDialog
         open={swapTargetIdx !== null}

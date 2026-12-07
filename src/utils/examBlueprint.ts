@@ -13,6 +13,8 @@ export interface TopicBlueprintSlot {
   useBankWeight: boolean;
   difficultyFilter: 'balanced' | 'all' | 'I' | 'II' | 'III' | 'IV' | 'asan' | 'orta' | 'çətin';
   questionTypeFilter?: string;
+  /** İstifadəçi mövzu daxilindən əllə konkret suallar seçibsə onların ID-ləri */
+  selectedQuestionIds?: string[];
 }
 
 export interface BlueprintShortfall {
@@ -221,23 +223,43 @@ export function assembleExamFromBlueprint(
   slots.forEach((slot, slotIdx) => {
     if (slot.count <= 0) return;
 
-    const candidates = bankQuestions.filter((q) => {
-      if (usedIds.has(q.id)) return false;
-      if (getBankItemTopic(q) !== slot.topic) return false;
-      if (
-        slot.questionTypeFilter &&
-        slot.questionTypeFilter !== 'all' &&
-        q.question_type !== slot.questionTypeFilter
-      ) {
-        return false;
+    // 1) Əgər müəllim bu mövzu içindən konkret suallar seçibsə, əvvəlcə onları götür
+    const manualPicked: QuestionBankItem[] = [];
+    if (slot.selectedQuestionIds && slot.selectedQuestionIds.length > 0) {
+      const wanted = new Set(slot.selectedQuestionIds);
+      for (const q of bankQuestions) {
+        if (manualPicked.length >= slot.count) break;
+        if (!usedIds.has(q.id) && wanted.has(q.id)) {
+          manualPicked.push(q);
+        }
       }
-      return matchesDifficultyFilter(q, slot.difficultyFilter);
-    });
+    }
 
-    const chosen =
-      slot.difficultyFilter === 'balanced'
-        ? pickBalancedQuestions(candidates, slot.count, seed + slotIdx * 31)
-        : deterministicShuffle(candidates, seed + slotIdx * 31).slice(0, slot.count);
+    const manualIds = new Set(manualPicked.map((q) => q.id));
+    const remainingNeeded = Math.max(0, slot.count - manualPicked.length);
+
+    let autoPicked: QuestionBankItem[] = [];
+    if (remainingNeeded > 0) {
+      const candidates = bankQuestions.filter((q) => {
+        if (usedIds.has(q.id) || manualIds.has(q.id)) return false;
+        if (getBankItemTopic(q) !== slot.topic) return false;
+        if (
+          slot.questionTypeFilter &&
+          slot.questionTypeFilter !== 'all' &&
+          q.question_type !== slot.questionTypeFilter
+        ) {
+          return false;
+        }
+        return matchesDifficultyFilter(q, slot.difficultyFilter);
+      });
+
+      autoPicked =
+        slot.difficultyFilter === 'balanced'
+          ? pickBalancedQuestions(candidates, remainingNeeded, seed + slotIdx * 31)
+          : deterministicShuffle(candidates, seed + slotIdx * 31).slice(0, remainingNeeded);
+    }
+
+    const chosen = [...manualPicked, ...autoPicked];
 
     for (const item of chosen) {
       usedIds.add(item.id);
