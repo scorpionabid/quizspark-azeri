@@ -80,6 +80,7 @@ import {
   assembleSinaqFromBank,
   buildDefaultRowPlan,
   filterQuestionsByRecentWindow,
+  groupQuestionsByUploadBatch,
   bankItemToPrintableQuestion,
   getBankItemLevel,
   getBankItemTopic,
@@ -425,6 +426,7 @@ export default function CreateAssessmentPage() {
   const [recentWindow, setRecentWindow] = useState<RecentWindow>(initialRecent);
   const [recentScopeAll, setRecentScopeAll] = useState<boolean>(true);
   const [selectedRecentIds, setSelectedRecentIds] = useState<string[]>([]);
+  const [expandedBatchIds, setExpandedBatchIds] = useState<Record<string, boolean>>({});
   const [swapTargetIdx, setSwapTargetIdx] = useState<number | null>(null);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(paramType || paramSource || paramRecent ? 2 : 1);
 
@@ -494,8 +496,16 @@ export default function CreateAssessmentPage() {
   const recentDisplayList = useMemo(() => {
     if (recentWindow === 'all') return [];
     const base = recentScopeAll ? allRecentRawQuestions : rawBankQuestions;
+    if (recentWindow === 'latest_batch') {
+      return base;
+    }
     return filterQuestionsByRecentWindow(base, recentWindow);
   }, [recentWindow, recentScopeAll, allRecentRawQuestions, rawBankQuestions]);
+
+  const recentBatches = useMemo(() => {
+    if (recentWindow === 'all') return [];
+    return groupQuestionsByUploadBatch(recentDisplayList, recentWindow === 'latest_batch' ? 10 : 15);
+  }, [recentWindow, recentDisplayList]);
 
   const bankTopicStats = useMemo(() => summarizeBankByTopics(bankQuestions), [bankQuestions]);
   const bankTopicStatsMap = useMemo(() => {
@@ -1475,56 +1485,151 @@ export default function CreateAssessmentPage() {
                       <p className="text-xs text-muted-foreground py-4 text-center">
                         Son yüklənən suallar gətirilir...
                       </p>
-                    ) : recentDisplayList.length === 0 ? (
+                    ) : recentBatches.length === 0 ? (
                       <p className="text-xs text-muted-foreground py-4 text-center">
                         Bu zaman aralığında yüklənmiş sual tapılmadı.
                       </p>
                     ) : (
-                      <div className="max-h-[260px] overflow-y-auto divide-y divide-academic-line/60 rounded-xl border border-academic-line bg-card">
-                        {recentDisplayList.slice(0, 100).map((q) => {
-                          const checked = selectedRecentIds.includes(q.id);
-                          const lvl = getBankItemLevel(q);
-                          const topic = getBankItemTopic(q);
+                      <div className="max-h-[340px] overflow-y-auto space-y-2.5 pr-1">
+                        {recentBatches.map((batch, batchIdx) => {
+                          const batchIds = batch.questions.map((q) => q.id);
+                          const selectedCountInBatch = batchIds.filter((id) =>
+                            selectedRecentIds.includes(id)
+                          ).length;
+                          const allBatchSelected =
+                            batchIds.length > 0 && selectedCountInBatch === batchIds.length;
+                          const isExpanded =
+                            expandedBatchIds[batch.batchId] ?? batchIdx === 0;
+
                           return (
-                            <label
-                              key={q.id}
-                              className={`flex items-start gap-2.5 px-3 py-2 text-xs cursor-pointer transition-colors ${
-                                checked ? 'bg-academic-soft/40' : 'hover:bg-academic-surface/60'
-                              }`}
+                            <div
+                              key={batch.batchId}
+                              className="rounded-xl border border-academic-line bg-card overflow-hidden"
                             >
-                              <Checkbox
-                                checked={checked}
-                                onCheckedChange={() =>
-                                  setSelectedRecentIds((prev) =>
-                                    prev.includes(q.id)
-                                      ? prev.filter((id) => id !== q.id)
-                                      : [...prev, q.id]
-                                  )
-                                }
-                                className="mt-0.5"
-                              />
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex flex-wrap items-center gap-1">
-                                  {q.subject && (
-                                    <Badge variant="secondary" className="text-[10px]">
-                                      {q.subject}
+                              {/* Batch Header with Upload Date & Time */}
+                              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 bg-academic-surface/60 border-b border-academic-line/60">
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  <Checkbox
+                                    checked={allBatchSelected}
+                                    onCheckedChange={() => {
+                                      setSelectedRecentIds((prev) => {
+                                        if (allBatchSelected) {
+                                          return prev.filter((id) => !batchIds.includes(id));
+                                        }
+                                        const merged = new Set([...prev, ...batchIds]);
+                                        return Array.from(merged);
+                                      });
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedBatchIds((prev) => ({
+                                        ...prev,
+                                        [batch.batchId]: !isExpanded,
+                                      }))
+                                    }
+                                    className="flex flex-wrap items-center gap-1.5 text-left min-w-0 flex-1"
+                                  >
+                                    <span className="text-xs font-bold text-academic-ink">
+                                      {batch.questions.length > 1
+                                        ? 'Toplu yükləmə'
+                                        : 'Sual yükləməsi'}
+                                    </span>
+                                    <Badge variant="outline" className="text-[10px] font-mono">
+                                      {batch.dateTimeLabel}
                                     </Badge>
-                                  )}
-                                  {q.grade && (
-                                    <Badge variant="outline" className="text-[10px]">
-                                      {q.grade}
-                                    </Badge>
-                                  )}
-                                  <Badge variant="outline" className="text-[10px]">
-                                    {topic}
-                                  </Badge>
-                                  <Badge variant="outline" className="text-[10px]">
-                                    Səv. {lvl}
-                                  </Badge>
+                                    {batch.subjects.slice(0, 2).map((s) => (
+                                      <Badge key={s} variant="secondary" className="text-[10px]">
+                                        {s}
+                                      </Badge>
+                                    ))}
+                                    {batch.grades.slice(0, 2).map((g) => (
+                                      <Badge key={g} variant="outline" className="text-[10px]">
+                                        {g}
+                                      </Badge>
+                                    ))}
+                                  </button>
                                 </div>
-                                <p className="text-foreground/90 line-clamp-2">{q.question_text}</p>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="text-[11px] font-semibold text-academic-accent tabular-nums">
+                                    {selectedCountInBatch > 0
+                                      ? `${selectedCountInBatch}/${batch.questions.length} seçilib`
+                                      : `${batch.questions.length} sual`}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedBatchIds((prev) => ({
+                                        ...prev,
+                                        [batch.batchId]: !isExpanded,
+                                      }))
+                                    }
+                                    className="p-1 rounded hover:bg-academic-soft text-muted-foreground"
+                                    aria-label="Partiyanı aç/bağla"
+                                  >
+                                    <ChevronDown
+                                      className={`h-4 w-4 transition-transform ${
+                                        isExpanded ? 'rotate-180' : ''
+                                      }`}
+                                    />
+                                  </button>
+                                </div>
                               </div>
-                            </label>
+
+                              {/* Questions inside this batch */}
+                              {isExpanded && (
+                                <div className="divide-y divide-academic-line/50">
+                                  {batch.questions.map((q) => {
+                                    const checked = selectedRecentIds.includes(q.id);
+                                    const lvl = getBankItemLevel(q);
+                                    const topic = getBankItemTopic(q);
+                                    return (
+                                      <label
+                                        key={q.id}
+                                        className={`flex items-start gap-2.5 px-3 py-2 text-xs cursor-pointer transition-colors ${
+                                          checked ? 'bg-academic-soft/40' : 'hover:bg-academic-surface/40'
+                                        }`}
+                                      >
+                                        <Checkbox
+                                          checked={checked}
+                                          onCheckedChange={() =>
+                                            setSelectedRecentIds((prev) =>
+                                              prev.includes(q.id)
+                                                ? prev.filter((id) => id !== q.id)
+                                                : [...prev, q.id]
+                                            )
+                                          }
+                                          className="mt-0.5"
+                                        />
+                                        <div className="min-w-0 flex-1 space-y-1">
+                                          <div className="flex flex-wrap items-center gap-1">
+                                            {q.subject && (
+                                              <Badge variant="secondary" className="text-[10px]">
+                                                {q.subject}
+                                              </Badge>
+                                            )}
+                                            {q.grade && (
+                                              <Badge variant="outline" className="text-[10px]">
+                                                {q.grade}
+                                              </Badge>
+                                            )}
+                                            <Badge variant="outline" className="text-[10px]">
+                                              {topic}
+                                            </Badge>
+                                            <Badge variant="outline" className="text-[10px]">
+                                              Səv. {lvl}
+                                            </Badge>
+                                          </div>
+                                          <p className="text-foreground/90 line-clamp-2">{q.question_text}</p>
+                                        </div>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
                           );
                         })}
                       </div>

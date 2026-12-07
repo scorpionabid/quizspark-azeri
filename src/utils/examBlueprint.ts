@@ -262,6 +262,89 @@ export function assembleExamFromBlueprint(
   return { questions: assembled, shortfalls };
 }
 
+export interface UploadBatchGroup {
+  batchId: string;
+  uploadedAt: string;
+  dateTimeLabel: string;
+  subjects: string[];
+  grades: string[];
+  questions: QuestionBankItem[];
+}
+
+/**
+ * Sualları yüklənmə vaxtına (5 dəqiqəlik aralıqla eyni toplu yükləmə partiyasına)
+ * görə qruplaşdırır və hər partiyanı tarix/saat başlığı ilə qaytarır.
+ */
+export function groupQuestionsByUploadBatch(
+  questions: QuestionBankItem[],
+  maxBatches: number = 15
+): UploadBatchGroup[] {
+  if (questions.length === 0) return [];
+
+  const sorted = [...questions].sort((a, b) => {
+    const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return tb - ta;
+  });
+
+  const BATCH_GAP_MS = 5 * 60 * 1000;
+  const rawGroups: QuestionBankItem[][] = [];
+  let currentGroup: QuestionBankItem[] = [];
+  let lastTime = 0;
+
+  for (const q of sorted) {
+    const t = q.created_at ? new Date(q.created_at).getTime() : 0;
+    if (currentGroup.length === 0) {
+      currentGroup.push(q);
+      lastTime = t;
+    } else if (lastTime - t <= BATCH_GAP_MS) {
+      currentGroup.push(q);
+      lastTime = t;
+    } else {
+      rawGroups.push(currentGroup);
+      if (rawGroups.length >= maxBatches) {
+        currentGroup = [];
+        break;
+      }
+      currentGroup = [q];
+      lastTime = t;
+    }
+  }
+  if (currentGroup.length > 0 && rawGroups.length < maxBatches) {
+    rawGroups.push(currentGroup);
+  }
+
+  return rawGroups.map((items, idx) => {
+    const uploadedAt = items[0]?.created_at || new Date().toISOString();
+    const d = new Date(uploadedAt);
+    const dateTimeLabel = isNaN(d.getTime())
+      ? uploadedAt
+      : d.toLocaleString('az-AZ', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+
+    const subjects = Array.from(
+      new Set(items.map((i) => i.subject).filter((s): s is string => Boolean(s)))
+    );
+    const grades = Array.from(
+      new Set(items.map((i) => i.grade).filter((g): g is string => Boolean(g)))
+    );
+
+    return {
+      batchId: `${uploadedAt}_${idx}`,
+      uploadedAt,
+      dateTimeLabel,
+      subjects,
+      grades,
+      questions: items,
+    };
+  });
+}
+
 export type RecentWindow = 'all' | 'latest_batch' | '1h' | '24h' | '7d';
 
 /**
