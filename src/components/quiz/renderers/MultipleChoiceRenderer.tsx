@@ -64,7 +64,7 @@ export const MultipleChoiceRenderer: React.FC<RendererProps> = ({
             aria-checked={isSelected}
             tabIndex={disabled ? -1 : 0}
             className={cn(
-              "flex items-center space-x-3 p-4 rounded-2xl border transition-all duration-200 cursor-pointer hover:border-primary/40 select-none",
+              "flex items-center space-x-3 min-h-[56px] p-4 rounded-2xl border transition-all duration-200 cursor-pointer hover:border-primary/40 select-none",
               statusClass,
               disabled && !showFeedback && "opacity-60 cursor-not-allowed"
             )}
