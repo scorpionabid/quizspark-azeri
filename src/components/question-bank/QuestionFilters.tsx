@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
-import { Search, X, Filter, BookOpen, MessageSquare, Flag, GraduationCap, Hash } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Search, X, Filter, BookOpen, MessageSquare, Flag, GraduationCap, Hash, SlidersHorizontal } from 'lucide-react';
 import { QuestionFilters as Filters, useBankCurriculumMeta } from '@/hooks/useQuestionBank';
 import { useQuestionCategories } from '@/hooks/useQuestionCategories';
 import { useQuizzes } from '@/hooks/useQuizzes';
@@ -54,35 +56,58 @@ export function QuestionFilters({
   );
   const topicOptions = curriculumMeta?.topics ?? [];
 
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  const advancedCount = [
+    Boolean(filters.curriculum_standard),
+    Boolean(filters.difficulty_level && filters.difficulty_level !== 'all'),
+    Boolean(filters.difficulty && filters.difficulty !== 'all'),
+    Boolean(filters.question_type && filters.question_type !== 'all'),
+    Boolean(filters.category && filters.category !== 'all'),
+    Boolean(filters.quiz_id),
+    Boolean(filters.feedback_status && filters.feedback_status !== 'all'),
+  ].filter(Boolean).length;
+
   const hasActiveFilters =
     Boolean(filters.search) ||
     Boolean(filters.subject && filters.subject !== 'all') ||
     Boolean(filters.grade && filters.grade !== 'all') ||
     Boolean(filters.topic && filters.topic !== 'all') ||
-    Boolean(filters.curriculum_standard) ||
-    Boolean(filters.difficulty_level && filters.difficulty_level !== 'all') ||
-    Boolean(filters.quiz_id) ||
-    Boolean(filters.feedback_status && filters.feedback_status !== 'all') ||
-    Boolean(filters.category && filters.category !== 'all') ||
-    Boolean(filters.difficulty && filters.difficulty !== 'all') ||
-    Boolean(filters.question_type && filters.question_type !== 'all');
+    advancedCount > 0;
 
   return (
-    <div className="flex flex-col gap-3 p-4 bg-card rounded-xl border border-academic-line shadow-xs">
-      <div className="flex items-center gap-2">
+    <div className="flex flex-col gap-3 p-3 sm:p-4 bg-card rounded-xl border border-academic-line shadow-xs">
+      <div className="flex flex-wrap items-center gap-2">
         <Filter className="h-4 w-4 text-academic-accent" />
-        <span className="font-semibold text-sm">Filtrlər və Axtarış</span>
-        {hasActiveFilters && (
+        <span className="font-semibold text-sm">Filtrlər</span>
+        <div className="ml-auto flex items-center gap-1.5">
+          {hasActiveFilters && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onClearFilters}
+              className="h-7 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-3 w-3 mr-1" />
+              Təmizlə
+            </Button>
+          )}
           <Button
-            variant="ghost"
+            type="button"
+            variant={showAdvanced || advancedCount > 0 ? 'secondary' : 'outline'}
             size="sm"
-            onClick={onClearFilters}
-            className="ml-auto h-7 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => setShowAdvanced((v) => !v)}
+            className="h-7 text-xs gap-1.5"
           >
-            <X className="h-3 w-3 mr-1" />
-            Təmizlə
+            <SlidersHorizontal className="h-3 w-3" />
+            Ətraflı
+            {advancedCount > 0 && (
+              <Badge variant="default" className="h-4 px-1 text-[10px]">
+                {advancedCount}
+              </Badge>
+            )}
           </Button>
-        )}
+        </div>
       </div>
 
       {/* Primary Curriculum Filter Row */}
@@ -160,8 +185,10 @@ export function QuestionFilters({
         </Select>
       </div>
 
-      {/* Secondary Assessment & Status Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+      {showAdvanced && (
+        <>
+          {/* Secondary Assessment & Status Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-1 border-t border-academic-line/60">
         {/* Curriculum Standard Search */}
         <div className="relative">
           <Hash className="absolute left-3 top-1/2 transform -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
@@ -309,6 +336,8 @@ export function QuestionFilters({
           );
         })}
       </div>
+        </>
+      )}
     </div>
   );
 }

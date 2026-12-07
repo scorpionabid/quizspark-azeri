@@ -59,44 +59,6 @@ interface NavGroup {
   items: NavItem[];
 }
 
-const navigationGroups: NavGroup[] = [
-  {
-    label: "Əsas",
-    items: [
-      { title: "Ana Səhifə", url: "/", icon: Home, roles: ['admin', 'teacher', 'student', 'guest'] },
-      { title: "Quizlər", url: "/quizzes", icon: BookOpen, roles: ['admin', 'teacher', 'student', 'guest'] },
-      { title: "Karyera Bələdçisi", url: "/career/test", icon: Compass, roles: ['admin', 'teacher', 'student', 'guest'] },
-      { title: "İnkişaf & AI Tyutor", url: "/progress", icon: TrendingUp, roles: ['admin', 'teacher', 'student', 'guest'] },
-      { title: "Liderlik Lövhəsi", url: "/leaderboard", icon: Trophy, roles: ['admin', 'teacher', 'student', 'guest'] },
-      { title: "Dəstək", url: "/support", icon: MessageCircle, roles: ['admin', 'teacher', 'student', 'guest'] },
-    ],
-  },
-  {
-    label: "Müəllim",
-    items: [
-      { title: "KSQ / BSQ / Sınaq", url: "/teacher/create-assessment?type=ksq", icon: PlusCircle, roles: ['admin', 'teacher'] },
-      { title: "Quizlərim", url: "/teacher/my-quizzes", icon: FileText, roles: ['admin', 'teacher'] },
-      { title: "Kağız Yoxla (Kamera)", url: "/teacher/scan", icon: QrCode, roles: ['admin', 'teacher'] },
-      { title: "Siniflərim və Nəticələr", url: "/teacher/classes", icon: Users, roles: ['admin', 'teacher'] },
-      { title: "Sual Bankı", url: "/teacher/question-bank", icon: Database, roles: ['admin', 'teacher'] },
-      { title: "AI Köməkçi", url: "/teacher/ai-assistant", icon: Sparkles, roles: ['admin', 'teacher'] },
-      { title: "Statistika", url: "/teacher/dashboard", icon: BarChart3, roles: ['admin', 'teacher'] },
-    ],
-  },
-  {
-    label: "Admin",
-    items: [
-      { title: "Admin Panel", url: "/admin/dashboard", icon: Shield, roles: ['admin'] },
-      { title: "İstifadəçilər", url: "/admin/users", icon: Users, roles: ['admin'] },
-      { title: "Dərsliklər (TRİMS)", url: "/admin/textbooks", icon: BookOpen, roles: ['admin'] },
-      { title: "Mesajlar", url: "/admin/chat", icon: MessageCircle, roles: ['admin'] },
-      { title: "İcazələr", url: "/admin/permissions", icon: Key, roles: ['admin'] },
-      { title: "AI Konfiqurasiya", url: "/admin/ai-config", icon: Cpu, roles: ['admin'] },
-      { title: "Sistem Ayarları", url: "/admin/settings", icon: Settings, roles: ['admin'] },
-    ],
-  },
-];
-
 export function AppSidebar() {
   const { user, role, profile, signOut, isAuthenticated } = useAuth();
   const { t } = useLanguage();
@@ -113,11 +75,10 @@ export function AppSidebar() {
       label: t('nav_group_main', 'Əsas'),
       items: [
         { title: t('nav_home', 'Ana Səhifə'), url: "/", icon: Home, roles: ['admin', 'teacher', 'student', 'guest'] },
-        { title: t('nav_quizzes', 'Quizlər və Kurslar'), url: "/quizzes", icon: BookOpen, roles: ['admin', 'teacher', 'student', 'guest'] },
-        { title: t('nav_career', 'Karyera Bələdçisi'), url: "/career/test", icon: Compass, roles: ['admin', 'teacher', 'student', 'guest'] },
-        { title: t('nav_progress', 'İnkişaf & AI Tyutor'), url: "/progress", icon: TrendingUp, roles: ['admin', 'teacher', 'student', 'guest'] },
-        { title: t('nav_official_exam', 'Rəsmi İmtahan Portalı'), url: "/imtahan", icon: Award, roles: ['admin', 'teacher', 'student', 'guest'] },
-        { title: t('nav_leaderboard', 'Liderlik Lövhəsi'), url: "/leaderboard", icon: Trophy, roles: ['admin', 'teacher', 'student'] },
+        { title: t('nav_quizzes', 'Quizlər və Kurslar'), url: "/quizzes", icon: BookOpen, roles: ['admin', 'student', 'guest'] },
+        { title: t('nav_career', 'Karyera Bələdçisi'), url: "/career/test", icon: Compass, roles: ['admin', 'student', 'guest'] },
+        { title: t('nav_progress', 'İnkişaf & AI Tyutor'), url: "/progress", icon: TrendingUp, roles: ['admin', 'student', 'guest'] },
+        { title: t('nav_leaderboard', 'Liderlik Lövhəsi'), url: "/leaderboard", icon: Trophy, roles: ['admin', 'student'] },
         { title: t('nav_support', 'Dəstək'), url: "/support", icon: MessageCircle, roles: ['teacher', 'student'] },
       ],
     },
@@ -150,13 +111,18 @@ export function AppSidebar() {
   ], [t]);
 
   const filteredGroups = useMemo(() => {
-    return navigationGroups
+    const groups = navigationGroups
       .map(group => ({
         ...group,
         items: group.items.filter(item => item.roles.includes(currentRole)),
       }))
       .filter(group => group.items.length > 0);
-  }, [navigationGroups, currentRole]);
+
+    if (currentRole === 'teacher') {
+      return [...groups].sort((a, b) => (a.label === t('nav_group_teacher', 'Müəllim') ? -1 : b.label === t('nav_group_teacher', 'Müəllim') ? 1 : 0));
+    }
+    return groups;
+  }, [navigationGroups, currentRole, t]);
 
   const getRoleIcon = (r: NavRole) => {
     switch (r) {

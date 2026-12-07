@@ -13,6 +13,8 @@ import {
   Users,
   Settings,
   MessageCircle,
+  PlusCircle,
+  QrCode,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
@@ -44,10 +46,10 @@ export function BottomNav() {
     if (role === 'teacher') {
       return [
         { label: 'Əsas', path: '/', icon: Home },
+        { label: 'İmtahan', path: '/teacher/create-assessment', icon: PlusCircle },
         { label: 'Sual Bankı', path: '/teacher/question-bank', icon: Database },
+        { label: 'Skan', path: '/teacher/scan', icon: QrCode },
         { label: 'Quizlərim', path: '/teacher/my-quizzes', icon: FileText },
-        { label: 'AI Köməkçi', path: '/teacher/ai-assistant', icon: Sparkles },
-        { label: 'Profil', path: '/profile', icon: User },
       ];
     }
 

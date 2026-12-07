@@ -2502,6 +2502,73 @@ export default function CreateAssessmentPage() {
                 </Button>
               </aside>
             </div>
+
+            {/* Mobile Sticky Action Bar for Step 3 */}
+            <div className="lg:hidden fixed bottom-16 left-0 right-0 z-30 border-t border-academic-line bg-background/95 backdrop-blur-md px-4 py-2.5 flex items-center justify-between gap-3 shadow-lg">
+              <div className="text-xs tabular-nums">
+                <span className="font-bold text-academic-ink">
+                  {assessmentType === 'sinaq'
+                    ? sinaqEffectiveQuestionCount
+                    : isBankBlueprintMode
+                      ? planMode === 'row_plan'
+                        ? rowPlan.length
+                        : blueprintTotalCount
+                      : effectiveCount}{' '}
+                  sual
+                </span>
+                <span className="text-muted-foreground mx-1">·</span>
+                <span className="font-semibold text-academic-accent">
+                  {assessmentType === 'sinaq'
+                    ? sinaqEffectiveTotalPoints
+                    : isBankBlueprintMode
+                      ? planMode === 'row_plan'
+                        ? rowPlan.reduce((s, r) => s + r.points, 0)
+                        : blueprintSlots.reduce(
+                            (s, slot) =>
+                              s +
+                              Math.round(
+                                slot.count *
+                                  (slot.useBankWeight
+                                    ? (bankTopicStatsMap.get(slot.topic)?.avgWeight ?? slot.pointsPerQuestion)
+                                    : slot.pointsPerQuestion)
+                              ),
+                            0
+                          )
+                      : useMixedTypes
+                        ? mixedTotalPoints
+                        : 100}{' '}
+                  bal
+                </span>
+              </div>
+              <Button
+                onClick={handleGenerate}
+                disabled={
+                  isGenerating ||
+                  (assessmentType === 'sinaq'
+                    ? sinaqEffectiveQuestionCount === 0
+                    : isBankBlueprintMode &&
+                      (planMode === 'row_plan' ? rowPlan.length === 0 : blueprintTotalCount === 0))
+                }
+                size="sm"
+                className="rounded-xl bg-academic-accent text-white hover:bg-academic-accent-deep font-semibold gap-1.5 px-4"
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Hazırlanır...
+                  </>
+                ) : (
+                  <>
+                    {isBankBlueprintMode && sourceMode === 'bank' ? (
+                      <Database className="h-3.5 w-3.5" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    İmtahanı Hazırla
+                  </>
+                )}
+              </Button>
+            </div>
           </div>
         )}
 
