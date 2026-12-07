@@ -262,6 +262,127 @@ export function assembleExamFromBlueprint(
   return { questions: assembled, shortfalls };
 }
 
+export type RecentWindow = 'all' | 'latest_batch' | '1h' | '24h' | '7d';
+
+/**
+ * Sual Bankı suallarını yüklənmə vaxtına (son import partiyası və ya vaxt aralığı) görə filtrləyir.
+ */
+export function filterQuestionsByRecentWindow(
+  questions: QuestionBankItem[],
+  window: RecentWindow
+): QuestionBankItem[] {
+  if (window === 'all' || questions.length === 0) return questions;
+
+  if (window === 'latest_batch') {
+    const timestamps = questions
+      .map((q) => (q.created_at ? new Date(q.created_at).getTime() : 0))
+      .filter((t) => t > 0);
+    if (timestamps.length === 0) return questions;
+    const newest = Math.max(...timestamps);
+    const BATCH_WINDOW_MS = 5 * 60 * 1000; // 5 dəqiqə ərzində yüklənən son partiya
+    return questions.filter((q) => {
+      const t = q.created_at ? new Date(q.created_at).getTime() : 0;
+      return newest - t <= BATCH_WINDOW_MS;
+    });
+  }
+
+  const now = Date.now();
+  const maxAgeMs =
+    window === '1h'
+      ? 60 * 60 * 1000
+      : window === '24h'
+        ? 24 * 60 * 60 * 1000
+        : 7 * 24 * 60 * 60 * 1000;
+
+  return questions.filter((q) => {
+    const t = q.created_at ? new Date(q.created_at).getTime() : 0;
+    return t > 0 && now - t <= maxAgeMs;
+  });
+}
+
+export interface SwapCandidateOptions {
+  /** Seçilmiş X mövzusu ('all' olduqda bütün mövzular) */
+  topic?: string;
+  /** Yalnız eyni tip suallar */
+  sameTypeOnly?: boolean;
+  /** Yalnız eyni çətinlik səviyyəsi */
+  sameLevelOnly?: boolean;
+  /** Axtarış mətni */
+  search?: string;
+}
+
+export interface SwapCandidateResult {
+  item: QuestionBankItem;
+  score: number;
+  reasons: string[];
+}
+
+/**
+ * Verilmiş sual üçün Sual Bankından uyğun əvəzləyici namizədləri uyğunluq dərəcəsinə görə sıralayır.
+ */
+export function findSwapCandidates(
+  bankQuestions: QuestionBankItem[],
+  current: PrintableQuestion,
+  usedBankIds: Set<string>,
+  options: SwapCandidateOptions = {}
+): SwapCandidateResult[] {
+  const targetTopic = options.topic && options.topic !== 'all' ? options.topic : null;
+  const currentLevel = current.level ?? null;
+  const currentType = current.question_type ?? null;
+  const searchLower = options.search?.trim().toLowerCase() ?? '';
+
+  const results: SwapCandidateResult[] = [];
+
+  for (const q of bankQuestions) {
+    if (usedBankIds.has(q.id)) continue;
+
+    const qTopic = getBankItemTopic(q);
+    const qLevel = getBankItemLevel(q);
+    const qType = q.question_type;
+
+    if (targetTopic && qTopic !== targetTopic) continue;
+    if (options.sameTypeOnly && currentType && qType !== currentType) continue;
+    if (options.sameLevelOnly && currentLevel && qLevel !== currentLevel) continue;
+    if (searchLower && !q.question_text.toLowerCase().includes(searchLower)) continue;
+
+    let score = 0;
+    const reasons: string[] = [];
+
+    if (current.topic && qTopic === current.topic) {
+      score += 4;
+      reasons.push('Eyni mövzu');
+    } else if (targetTopic && qTopic === targetTopic) {
+      score += 3;
+      reasons.push('Seçilmiş mövzu');
+    }
+
+    if (currentLevel && qLevel === currentLevel) {
+      score += 3;
+      reasons.push(`Səviyyə ${qLevel}`);
+    }
+
+    if (currentType && qType === currentType) {
+      score += 2;
+      reasons.push('Eyni tip');
+    }
+
+    if (current.subjectLabel && q.subject === current.subjectLabel) {
+      score += 2;
+    }
+
+    results.push({ item: q, score, reasons });
+  }
+
+  results.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const ta = a.item.created_at ? new Date(a.item.created_at).getTime() : 0;
+    const tb = b.item.created_at ? new Date(b.item.created_at).getTime() : 0;
+    return tb - ta;
+  });
+
+  return results;
+}
+
 /**
  * Önizləmədəki sualı eyni mövzudan (və ya ümumi hovuzdan) istifadə edilməmiş
  * başqa bir Sual Bankı sualı ilə əvəz etmək üçün namizəd tapır.
@@ -269,19 +390,13 @@ export function assembleExamFromBlueprint(
 export function findSwapCandidate(
   bankQuestions: QuestionBankItem[],
   current: PrintableQuestion,
-  usedBankIds: Set<string>
+  usedBankIds: Set<string>,
+  targetTopic?: string
 ): QuestionBankItem | null {
-  const sameTopic = bankQuestions.filter(
-    (q) => !usedBankIds.has(q.id) && (!current.topic || getBankItemTopic(q) === current.topic)
-  );
-  if (sameTopic.length > 0) {
-    return sameTopic[Math.floor(Math.random() * sameTopic.length)];
-  }
-  const fallback = bankQuestions.filter((q) => !usedBankIds.has(q.id));
-  if (fallback.length > 0) {
-    return fallback[Math.floor(Math.random() * fallback.length)];
-  }
-  return null;
+  const candidates = findSwapCandidates(bankQuestions, current, usedBankIds, {
+    topic: targetTopic,
+  });
+  return candidates[0]?.item ?? null;
 }
 
 // ─── KSQ.az Style Row-by-Row Custom Plan ("Planı özüm düzəldim") ─────────────
@@ -391,4 +506,75 @@ export function assembleExamFromRowPlan(
   });
 
   return { questions, shortfalls };
+}
+
+export interface SinaqBankBucketInput {
+  subject: string;
+  questionCount: number;
+  topicSlots: TopicBlueprintSlot[];
+}
+
+export interface SinaqBankShortfall extends BlueprintShortfall {
+  subject: string;
+}
+
+/**
+ * Çoxfənli Sınaq imtahanı üçün hər fənn üzrə Sual Bankından (seçilmiş mövzu slotları
+ * və ya fənnin ümumi hovuzu əsasında) sualları ardıcıl yığır.
+ */
+export function assembleSinaqFromBank(
+  bankQuestions: QuestionBankItem[],
+  buckets: SinaqBankBucketInput[]
+): { questions: PrintableQuestion[]; shortfalls: SinaqBankShortfall[] } {
+  const assembled: PrintableQuestion[] = [];
+  const shortfalls: SinaqBankShortfall[] = [];
+  const usedIds = new Set<string>();
+
+  for (const bucket of buckets) {
+    const subjLower = bucket.subject.toLowerCase();
+    const subjectPool = bankQuestions.filter(
+      (q) =>
+        q.subject === bucket.subject ||
+        (!q.subject && q.category?.toLowerCase().includes(subjLower))
+    );
+
+    if (bucket.topicSlots.length > 0) {
+      const { questions: subQuestions, shortfalls: subShortfalls } = assembleExamFromBlueprint(
+        subjectPool.filter((q) => !usedIds.has(q.id)),
+        bucket.topicSlots
+      );
+      for (const pq of subQuestions) {
+        if (pq.bank_question_id) usedIds.add(pq.bank_question_id);
+        assembled.push({ ...pq, subjectLabel: bucket.subject });
+      }
+      for (const sf of subShortfalls) {
+        shortfalls.push({ ...sf, subject: bucket.subject });
+      }
+    } else {
+      // Mövzu slotu seçilməyibsə, fənnin hovuzundan questionCount qədər götür
+      const available = subjectPool.filter((q) => !usedIds.has(q.id));
+      const chosen = available.slice(0, bucket.questionCount);
+      for (const item of chosen) {
+        usedIds.add(item.id);
+        assembled.push({
+          ...bankItemToPrintableQuestion(item, item.weight ?? 10),
+          subjectLabel: bucket.subject,
+        });
+      }
+      if (chosen.length < bucket.questionCount) {
+        shortfalls.push({
+          subject: bucket.subject,
+          topic: `${bucket.subject} (Ümumi)`,
+          requested: bucket.questionCount,
+          found: chosen.length,
+          missingCount: bucket.questionCount - chosen.length,
+          pointsPerQuestion: 10,
+          difficultyFilter: 'balanced',
+          questionTypeFilter: 'all',
+        });
+      }
+    }
+  }
+
+  return { questions: assembled, shortfalls };
 }

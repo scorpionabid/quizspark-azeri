@@ -23,6 +23,7 @@ import {
   Database,
   Layers,
   RefreshCw,
+  Clock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -72,13 +73,16 @@ import {
   TopicBlueprintSlot,
   BankTopicStats,
   QuestionRowPlanItem,
+  RecentWindow,
   summarizeBankByTopics,
   assembleExamFromBlueprint,
   assembleExamFromRowPlan,
+  assembleSinaqFromBank,
   buildDefaultRowPlan,
-  findSwapCandidate,
+  filterQuestionsByRecentWindow,
   bankItemToPrintableQuestion,
 } from '@/utils/examBlueprint';
+import { QuestionSwapDialog } from '@/components/quiz/QuestionSwapDialog';
 import {
   getQuestionTypeLabelAz,
   normalizeDifficultyLevel,
@@ -117,6 +121,7 @@ interface SubjectTopicBucket {
   questionCount: number;
   selectedTopicIds: string[];
   customTopics: string[];
+  bankTopicSlots: TopicBlueprintSlot[];
 }
 
 interface TypeAllocation {
@@ -404,9 +409,20 @@ export default function CreateAssessmentPage() {
   const initialSource: SourceMode =
     paramSource === 'ai' ? 'ai' : paramSource === 'hybrid' ? 'hybrid' : 'bank';
 
+  const paramRecent = searchParams.get('recent');
+  const initialRecent: RecentWindow =
+    paramRecent === 'latest_batch' ||
+    paramRecent === '1h' ||
+    paramRecent === '24h' ||
+    paramRecent === '7d'
+      ? paramRecent
+      : 'all';
+
   const [assessmentType, setAssessmentType] = useState<AssessmentType>(initialType);
   const [sourceMode, setSourceMode] = useState<SourceMode>(initialSource);
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(paramType || paramSource ? 2 : 1);
+  const [recentWindow, setRecentWindow] = useState<RecentWindow>(initialRecent);
+  const [swapTargetIdx, setSwapTargetIdx] = useState<number | null>(null);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(paramType || paramSource || paramRecent ? 2 : 1);
 
   // Step 1 & 2: Grade(s) & Subject(s)
   const [selectedGrades, setSelectedGrades] = useState<string[]>(['6']);
@@ -435,15 +451,34 @@ export default function CreateAssessmentPage() {
     buildDefaultRowPlan(initialType === 'msi' ? 8 : 12)
   );
 
-  const isBankBlueprintMode = assessmentType !== 'sinaq' && sourceMode !== 'ai';
+  // Multi-subject buckets for Sinaq
+  const [sinaqBuckets, setSinaqBuckets] = useState<SubjectTopicBucket[]>([
+    { subject: 'Azərbaycan dili', questionCount: 10, selectedTopicIds: [], customTopics: [], bankTopicSlots: [] },
+    { subject: 'Riyaziyyat', questionCount: 10, selectedTopicIds: [], customTopics: [], bankTopicSlots: [] },
+    { subject: 'İngilis dili', questionCount: 10, selectedTopicIds: [], customTopics: [], bankTopicSlots: [] },
+  ]);
+
+  const isBankBlueprintMode = sourceMode !== 'ai';
+  const builderSubjectParam = useMemo(
+    () => (assessmentType === 'sinaq' ? sinaqBuckets.map((b) => b.subject) : subject),
+    [assessmentType, sinaqBuckets, subject]
+  );
+
   const { data: curriculumMeta } = useBankCurriculumMeta(
     undefined,
-    includeUntaggedBank ? undefined : selectedGrades
+    selectedGrades,
+    includeUntaggedBank
   );
-  const { data: bankQuestions = [], isLoading: bankLoading } = useBankQuestionsForBuilder(
-    includeUntaggedBank ? undefined : subject,
-    includeUntaggedBank ? undefined : selectedGrades,
-    isBankBlueprintMode
+  const { data: rawBankQuestions = [], isLoading: bankLoading } = useBankQuestionsForBuilder(
+    builderSubjectParam,
+    selectedGrades,
+    isBankBlueprintMode,
+    includeUntaggedBank
+  );
+
+  const bankQuestions = useMemo(
+    () => filterQuestionsByRecentWindow(rawBankQuestions, recentWindow),
+    [rawBankQuestions, recentWindow]
   );
 
   const bankTopicStats = useMemo(() => summarizeBankByTopics(bankQuestions), [bankQuestions]);
@@ -452,6 +487,21 @@ export default function CreateAssessmentPage() {
     for (const s of bankTopicStats) map.set(s.topic, s);
     return map;
   }, [bankTopicStats]);
+
+  const sinaqSubjectTopicStatsMap = useMemo(() => {
+    const map = new Map<string, BankTopicStats[]>();
+    if (assessmentType !== 'sinaq') return map;
+    for (const bucket of sinaqBuckets) {
+      const subjLower = bucket.subject.toLowerCase();
+      const subjQuestions = bankQuestions.filter(
+        (q) =>
+          q.subject === bucket.subject ||
+          (!q.subject && q.category?.toLowerCase().includes(subjLower))
+      );
+      map.set(bucket.subject, summarizeBankByTopics(subjQuestions));
+    }
+    return map;
+  }, [assessmentType, sinaqBuckets, bankQuestions]);
 
   const handleToggleGradePill = (gStr: string) => {
     setSelectedGrades((prev) =>
@@ -534,30 +584,43 @@ export default function CreateAssessmentPage() {
     toast.success(`Hər sual üçün təxmini ${avgPts} bal təyin edildi (Nəticə addımında dəqiq 100 bala bölə bilərsiniz)`);
   };
 
-  const handleSwapQuestionFromBank = (idx: number) => {
+  const handleOpenSwapDialog = (idx: number) => {
+    setSwapTargetIdx(idx);
+  };
+
+  const handleApplySwapReplacement = (candidate: (typeof rawBankQuestions)[number]) => {
+    if (swapTargetIdx === null) return;
+    const idx = swapTargetIdx;
     const current = questions[idx];
     if (!current) return;
+    const replacement = {
+      ...bankItemToPrintableQuestion(candidate, current.weight ?? null),
+      subjectLabel: current.subjectLabel ?? candidate.subject ?? undefined,
+    };
+    setQuestions((prev) => prev.map((item, i) => (i === idx ? replacement : item)));
+    toast.success(`Sual ${idx + 1} bazadan seçilmiş sualla əvəz edildi`);
+    setSwapTargetIdx(null);
+  };
+
+  const handleAppendRecentQuestions = () => {
+    const recentBatch = filterQuestionsByRecentWindow(rawBankQuestions, 'latest_batch');
     const usedIds = new Set(
       questions.map((q) => q.bank_question_id).filter((id): id is string => Boolean(id))
     );
-    const candidate = findSwapCandidate(bankQuestions, current, usedIds);
-    if (!candidate) {
-      toast.info('Bu mövzu üzrə bankda başqa istifadə edilməmiş sual qalmayıb');
+    const additions = recentBatch
+      .filter((q) => !usedIds.has(q.id))
+      .slice(0, 20)
+      .map((q) => bankItemToPrintableQuestion(q, q.weight ?? 10));
+
+    if (additions.length === 0) {
+      toast.info('Son yüklənən sualların hamısı artıq bu imtahandadır və ya bankda yeni sual yoxdur');
       return;
     }
-    const replacement = bankItemToPrintableQuestion(candidate, current.weight ?? null);
-    setQuestions((prev) => prev.map((item, i) => (i === idx ? replacement : item)));
-    toast.success(`Sual ${idx + 1} bazadan başqa sualla əvəz edildi`);
+    setQuestions((prev) => [...prev, ...additions]);
+    toast.success(`Son yüklənən ${additions.length} sual imtahana əlavə edildi`);
   };
 
   const blueprintTotalCount = blueprintSlots.reduce((s, slot) => s + slot.count, 0);
-
-  // Multi-subject buckets for Sinaq
-  const [sinaqBuckets, setSinaqBuckets] = useState<SubjectTopicBucket[]>([
-    { subject: 'Azərbaycan dili', questionCount: 10, selectedTopicIds: [], customTopics: [] },
-    { subject: 'Riyaziyyat', questionCount: 10, selectedTopicIds: [], customTopics: [] },
-    { subject: 'İngilis dili', questionCount: 10, selectedTopicIds: [], customTopics: [] },
-  ]);
 
   // Single-subject topic state (KSQ/BSQ)
   const [selectedTopicIds, setSelectedTopicIds] = useState<string[]>([]);
@@ -637,7 +700,7 @@ export default function CreateAssessmentPage() {
         toast.error('Maksimum 6 fənn seçə bilərsiniz');
         return prev;
       }
-      return [...prev, { subject: subj, questionCount: 10, selectedTopicIds: [], customTopics: [] }];
+      return [...prev, { subject: subj, questionCount: 10, selectedTopicIds: [], customTopics: [], bankTopicSlots: [] }];
     });
   };
 
@@ -660,7 +723,69 @@ export default function CreateAssessmentPage() {
     setSavedQuizId(null);
 
     try {
-      if (isBankBlueprintMode) {
+      if (isBankBlueprintMode && assessmentType === 'sinaq') {
+        setGenerationStatus('Sual bankından fənlər üzrə sınaq sualları yığılır...');
+        const { questions: assembled, shortfalls } = assembleSinaqFromBank(
+          bankQuestions,
+          sinaqBuckets.map((b) => ({
+            subject: b.subject,
+            questionCount: b.questionCount,
+            topicSlots: b.bankTopicSlots,
+          }))
+        );
+        const finalList: PrintableQuestion[] = [...assembled];
+
+        if (sourceMode === 'hybrid' && shortfalls.length > 0) {
+          for (const sf of shortfalls) {
+            setGenerationStatus(
+              `${sf.subject} — "${sf.topic}" (${sf.missingCount} sual) AI ilə tamamlanır...`
+            );
+            const { data, error } = await supabase.functions.invoke('generate-quiz', {
+              body: {
+                topic: sf.topic,
+                topics: [sf.topic],
+                subject: sf.subject,
+                grade,
+                assessmentType: 'sinaq',
+                difficulty,
+                questionCount: sf.missingCount,
+                questionType:
+                  sf.questionTypeFilter && sf.questionTypeFilter !== 'all'
+                    ? sf.questionTypeFilter
+                    : 'multiple_choice',
+                agentId: 'assessment-expert',
+              },
+            });
+            if (error) throw error;
+            const raw = (data?.questions ?? []) as GeneratedRawQuestion[];
+            finalList.push(
+              ...formatGeneratedQuestions(
+                raw,
+                sf.questionTypeFilter && sf.questionTypeFilter !== 'all'
+                  ? sf.questionTypeFilter
+                  : 'multiple_choice',
+                sf.subject,
+                sf.pointsPerQuestion
+              ).map((item) => ({ ...item, topic: sf.topic }))
+            );
+          }
+        }
+
+        if (finalList.length === 0) {
+          throw new Error('Seçilmiş fənlər/mövzular üzrə Sual Bankında sual tapılmadı.');
+        }
+
+        setQuestions(finalList);
+        setStep(4);
+        const totalMissing = shortfalls.reduce((s, f) => s + f.missingCount, 0);
+        if (sourceMode === 'bank' && totalMissing > 0) {
+          toast.warning(
+            `${finalList.length} sual bankdan yığıldı (${totalMissing} sual çatışmadı — Hibrid rejimdə AI tamamlaya bilər)`
+          );
+        } else {
+          toast.success(`${finalList.length} suallıq ümumi sınaq imtahanı hazırdır!`);
+        }
+      } else if (isBankBlueprintMode) {
         if (blueprintSlots.length === 0) {
           toast.error('Ən azı 1 mövzu seçin');
           setIsGenerating(false);
@@ -1200,26 +1325,88 @@ export default function CreateAssessmentPage() {
               </button>
             </div>
 
+            {/* Recent Upload Filter Bar (when using Sual Bankı) */}
+            {sourceMode !== 'ai' && (
+              <div className="academic-card px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs">
+                  <Clock className="h-3.5 w-3.5 text-academic-accent" />
+                  <span className="font-semibold text-academic-ink">Yüklənmə vaxtı:</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: 'Hamısı' },
+                        { id: 'latest_batch', label: 'Son yüklənənlər' },
+                        { id: '1h', label: 'Son 1 saat' },
+                        { id: '24h', label: 'Bu gün' },
+                        { id: '7d', label: 'Son 7 gün' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setRecentWindow(opt.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                          recentWindow === opt.id
+                            ? 'bg-academic-accent text-white border-academic-accent'
+                            : 'bg-card border-academic-line text-foreground hover:border-academic-accent'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <span className="text-[11px] text-muted-foreground tabular-nums">
+                  Aktiv hovuzda: <strong className="text-foreground">{bankQuestions.length}</strong> sual
+                </span>
+              </div>
+            )}
+
             {assessmentType === 'sinaq' ? (
               <div className="academic-card p-5 space-y-5">
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <Label className="mb-2 block text-xs">Sinif seçin *</Label>
-                    <Select
-                      value={String(grade)}
-                      onValueChange={(v) => setSelectedGrades([v])}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SCHOOL_GRADES.map((g) => (
-                          <SelectItem key={g} value={String(g)}>
-                            {g}-ci sinif
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-xs">Sinif seçin (4, 5, 6 və s. üzrə ayrılır) *</Label>
+                      <label className="flex items-center gap-1.5 text-[11px] cursor-pointer text-muted-foreground">
+                        <Checkbox
+                          checked={includeUntaggedBank}
+                          onCheckedChange={(c) => setIncludeUntaggedBank(Boolean(c))}
+                        />
+                        <span>Sinifsizləri də göstər</span>
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleSelectMixedGrades}
+                        className={`h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors ${
+                          selectedGrades.length === 0
+                            ? 'bg-academic-accent text-white border-academic-accent'
+                            : 'bg-card border-academic-line text-foreground hover:border-academic-accent'
+                        }`}
+                      >
+                        Qarışıq
+                      </button>
+                      {SCHOOL_GRADES.map((g) => {
+                        const gStr = String(g);
+                        const active = selectedGrades.includes(gStr);
+                        return (
+                          <button
+                            key={g}
+                            type="button"
+                            onClick={() => handleToggleGradePill(gStr)}
+                            className={`h-8 min-w-[34px] px-2 rounded-lg text-xs font-semibold border transition-colors tabular-nums ${
+                              active
+                                ? 'bg-academic-accent text-white border-academic-accent'
+                                : 'bg-card border-academic-line text-foreground hover:border-academic-accent'
+                            }`}
+                          >
+                            {g}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div>
                     <Label className="mb-2 block text-xs">Başlıq (istəyə bağlı)</Label>
@@ -1273,36 +1460,159 @@ export default function CreateAssessmentPage() {
                   </div>
                 </div>
 
-                {sinaqBuckets.map((bucket) => (
-                  <SubjectTopicSelectorPanel
-                    key={bucket.subject}
-                    grade={grade}
-                    subject={bucket.subject}
-                    assessmentType={assessmentType === 'sinaq' ? 'sinaq' : 'ksq'}
-                    selectedTopicIds={bucket.selectedTopicIds}
-                    customTopics={bucket.customTopics}
-                    onToggleTopicId={(id) =>
-                      updateBucket(bucket.subject, (b) => ({
-                        ...b,
-                        selectedTopicIds: b.selectedTopicIds.includes(id)
-                          ? b.selectedTopicIds.filter((x) => x !== id)
-                          : [...b.selectedTopicIds, id],
-                      }))
-                    }
-                    onAddCustomTopic={(topic) =>
-                      updateBucket(bucket.subject, (b) => ({
-                        ...b,
-                        customTopics: [...b.customTopics, topic],
-                      }))
-                    }
-                    onRemoveCustomTopic={(idx) =>
-                      updateBucket(bucket.subject, (b) => ({
-                        ...b,
-                        customTopics: b.customTopics.filter((_, i) => i !== idx),
-                      }))
-                    }
-                  />
-                ))}
+                {sinaqBuckets.map((bucket) => {
+                  const bankTopics = sinaqSubjectTopicStatsMap.get(bucket.subject) ?? [];
+                  return (
+                    <div key={bucket.subject} className="space-y-3 rounded-xl border border-academic-line p-4 bg-academic-surface/30">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-display text-sm font-bold text-academic-ink">
+                            {bucket.subject}
+                          </span>
+                          <Badge variant="secondary" className="text-[11px] tabular-nums">
+                            {bucket.bankTopicSlots.length > 0
+                              ? `${bucket.bankTopicSlots.reduce((s, sl) => s + sl.count, 0)} sual (mövzu planı)`
+                              : `${bucket.questionCount} sual (ümumi)`}
+                          </Badge>
+                        </div>
+                        {sourceMode !== 'ai' && bankTopics.length > 0 && (
+                          <span className="text-[11px] text-muted-foreground">
+                            Bankda {bankTopics.reduce((s, t) => s + t.count, 0)} sual ({bankTopics.length} mövzu)
+                          </span>
+                        )}
+                      </div>
+
+                      {sourceMode !== 'ai' ? (
+                        bankLoading ? (
+                          <p className="text-xs text-muted-foreground">Mövzular yüklənir...</p>
+                        ) : bankTopics.length === 0 ? (
+                          <p className="text-xs text-muted-foreground">
+                            Seçilmiş sinif(lər) üçün {bucket.subject} fənnində Sual Bankında sual tapılmadı.
+                            {sourceMode === 'hybrid'
+                              ? ' Hibrid rejimdə bu fənn AI ilə tamamlanacaq.'
+                              : ' Yuxarıdan Hibrid/AI rejiminə keçə və ya başqa sinif seçə bilərsiniz.'}
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            <p className="text-[11px] text-muted-foreground">
+                              Bu fənn üzrə sual götürüləcək mövzuları seçin (seçilməsə, fənnin bütün suallarından götürülər):
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {bankTopics.map((stat) => {
+                                const slot = bucket.bankTopicSlots.find((s) => s.topic === stat.topic);
+                                const active = Boolean(slot);
+                                return (
+                                  <button
+                                    key={stat.topic}
+                                    type="button"
+                                    onClick={() =>
+                                      updateBucket(bucket.subject, (b) => {
+                                        const exists = b.bankTopicSlots.some((s) => s.topic === stat.topic);
+                                        if (exists) {
+                                          return {
+                                            ...b,
+                                            bankTopicSlots: b.bankTopicSlots.filter((s) => s.topic !== stat.topic),
+                                          };
+                                        }
+                                        return {
+                                          ...b,
+                                          bankTopicSlots: [
+                                            ...b.bankTopicSlots,
+                                            {
+                                              topic: stat.topic,
+                                              count: Math.min(5, Math.max(1, stat.count)),
+                                              pointsPerQuestion: Math.max(1, Math.round(stat.avgWeight) || 10),
+                                              useBankWeight: false,
+                                              difficultyFilter: 'balanced',
+                                              questionTypeFilter: 'all',
+                                            },
+                                          ],
+                                        };
+                                      })
+                                    }
+                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                                      active
+                                        ? 'border-academic-accent bg-academic-accent text-white font-semibold'
+                                        : 'border-academic-line bg-card text-foreground hover:border-academic-accent'
+                                    }`}
+                                  >
+                                    <span className="max-w-[200px] truncate">{stat.topic}</span>
+                                    <span className={`text-[10px] tabular-nums ${active ? 'text-white/85' : 'text-muted-foreground'}`}>
+                                      ({stat.count})
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {bucket.bankTopicSlots.length > 0 && (
+                              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                                {bucket.bankTopicSlots.map((slot) => {
+                                  const maxAvail = bankTopics.find((t) => t.topic === slot.topic)?.count ?? 50;
+                                  return (
+                                    <div
+                                      key={slot.topic}
+                                      className="flex items-center justify-between gap-2 rounded-lg border border-academic-line bg-card px-2.5 py-1.5 text-xs"
+                                    >
+                                      <span className="truncate font-medium">{slot.topic}</span>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        <Input
+                                          type="number"
+                                          min={1}
+                                          max={Math.max(1, maxAvail)}
+                                          value={slot.count}
+                                          onChange={(e) => {
+                                            const val = Math.max(1, Math.min(50, Number(e.target.value) || 1));
+                                            updateBucket(bucket.subject, (b) => ({
+                                              ...b,
+                                              bankTopicSlots: b.bankTopicSlots.map((s) =>
+                                                s.topic === slot.topic ? { ...s, count: val } : s
+                                              ),
+                                            }));
+                                          }}
+                                          className="h-7 w-14 text-center text-xs tabular-nums"
+                                        />
+                                        <span className="text-[11px] text-muted-foreground">/ {maxAvail}</span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      ) : (
+                        <SubjectTopicSelectorPanel
+                          grade={grade}
+                          subject={bucket.subject}
+                          assessmentType="sinaq"
+                          selectedTopicIds={bucket.selectedTopicIds}
+                          customTopics={bucket.customTopics}
+                          onToggleTopicId={(id) =>
+                            updateBucket(bucket.subject, (b) => ({
+                              ...b,
+                              selectedTopicIds: b.selectedTopicIds.includes(id)
+                                ? b.selectedTopicIds.filter((x) => x !== id)
+                                : [...b.selectedTopicIds, id],
+                            }))
+                          }
+                          onAddCustomTopic={(topic) =>
+                            updateBucket(bucket.subject, (b) => ({
+                              ...b,
+                              customTopics: [...b.customTopics, topic],
+                            }))
+                          }
+                          onRemoveCustomTopic={(idx) =>
+                            updateBucket(bucket.subject, (b) => ({
+                              ...b,
+                              customTopics: b.customTopics.filter((_, i) => i !== idx),
+                            }))
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ) : isBankBlueprintMode ? (
               <KsqTopicSelector
@@ -1374,7 +1684,7 @@ export default function CreateAssessmentPage() {
                 <ArrowLeft className="h-4 w-4" /> Geri
               </Button>
               <div className="flex items-center gap-3">
-                {isBankBlueprintMode && (
+                {isBankBlueprintMode && assessmentType !== 'sinaq' && (
                   <span className="text-xs text-muted-foreground tabular-nums">
                     {blueprintSlots.length > 0
                       ? `${blueprintSlots.length} mövzu seçildi`
@@ -1383,7 +1693,7 @@ export default function CreateAssessmentPage() {
                 )}
                 <Button
                   onClick={() => setStep(3)}
-                  disabled={isBankBlueprintMode && blueprintSlots.length === 0}
+                  disabled={isBankBlueprintMode && assessmentType !== 'sinaq' && blueprintSlots.length === 0}
                   className="gap-2 rounded-xl bg-academic-accent text-white hover:bg-academic-accent-deep"
                 >
                   Davam et <ArrowRight className="h-4 w-4" />
@@ -1423,67 +1733,91 @@ export default function CreateAssessmentPage() {
             <div className="grid gap-6 lg:grid-cols-[1fr_320px] items-start">
               {/* Left Column: Source, Count, Blueprint/Plan, Header */}
               <div className="space-y-4">
-                {assessmentType !== 'sinaq' && (
-                  <div className="space-y-2">
-                    <h2 className="font-display text-base font-bold text-academic-ink">
-                      Suallar haradan olsun?
-                    </h2>
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      {(
-                        [
-                          {
-                            id: 'bank',
-                            title: 'Hazır suallar',
-                            badge: 'SUAL BANKI',
-                            desc: 'Öz Sual Bankınızdakı hazır suallardan dərhal yığılır.',
-                            icon: <Database className="h-4 w-4 text-academic-accent" />,
-                          },
-                          {
-                            id: 'hybrid',
-                            title: 'Hibrid (Baza + AI)',
-                            badge: 'TÖVSİYƏ',
-                            desc: 'Əvvəl bankdan götürür, çatışmayan sualları AI tamamlayır.',
-                            icon: <Layers className="h-4 w-4 text-academic-accent" />,
-                          },
-                          {
-                            id: 'ai',
-                            title: 'Yeni suallar',
-                            badge: 'AI İLƏ',
-                            desc: 'Süni intellekt seçdiyiniz mövzulardan yeni suallar yazır.',
-                            icon: <Sparkles className="h-4 w-4 text-academic-accent" />,
-                          },
-                        ] as const
-                      ).map((opt) => {
-                        const active = sourceMode === opt.id;
+                <div className="space-y-2">
+                  <h2 className="font-display text-base font-bold text-academic-ink">
+                    Suallar haradan olsun?
+                  </h2>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {(
+                      [
+                        {
+                          id: 'bank',
+                          title: 'Hazır suallar',
+                          badge: 'SUAL BANKI',
+                          desc: 'Öz Sual Bankınızdakı hazır suallardan dərhal yığılır.',
+                          icon: <Database className="h-4 w-4 text-academic-accent" />,
+                        },
+                        {
+                          id: 'hybrid',
+                          title: 'Hibrid (Baza + AI)',
+                          badge: 'TÖVSİYƏ',
+                          desc: 'Əvvəl bankdan götürür, çatışmayan sualları AI tamamlayır.',
+                          icon: <Layers className="h-4 w-4 text-academic-accent" />,
+                        },
+                        {
+                          id: 'ai',
+                          title: 'Yeni suallar',
+                          badge: 'AI İLƏ',
+                          desc: 'Süni intellekt seçdiyiniz mövzulardan yeni suallar yazır.',
+                          icon: <Sparkles className="h-4 w-4 text-academic-accent" />,
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = sourceMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setSourceMode(opt.id)}
+                          className={`rounded-2xl border p-4 text-left transition-all space-y-2 ${
+                            active
+                              ? 'border-academic-accent bg-academic-soft/50 ring-1 ring-academic-accent/40'
+                              : 'border-academic-line bg-card hover:border-academic-accent/60'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-academic-ink">
+                              {opt.icon}
+                              {opt.title}
+                            </span>
+                            <span className="rounded bg-academic-soft px-1.5 py-0.5 text-[10px] font-bold text-academic-accent">
+                              {opt.badge}
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground leading-relaxed">{opt.desc}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {isBankBlueprintMode && assessmentType === 'sinaq' ? (
+                  <div className="academic-card p-5 space-y-3">
+                    <p className="text-sm font-bold text-academic-ink">
+                      Sınaq Fənləri və Mövzu Planı (Sual Bankından)
+                    </p>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {sinaqBuckets.map((b) => {
+                        const slotTotal = b.bankTopicSlots.reduce((s, sl) => s + sl.count, 0);
                         return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setSourceMode(opt.id)}
-                            className={`rounded-2xl border p-4 text-left transition-all space-y-2 ${
-                              active
-                                ? 'border-academic-accent bg-academic-soft/50 ring-1 ring-academic-accent/40'
-                                : 'border-academic-line bg-card hover:border-academic-accent/60'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-academic-ink">
-                                {opt.icon}
-                                {opt.title}
-                              </span>
-                              <span className="rounded bg-academic-soft px-1.5 py-0.5 text-[10px] font-bold text-academic-accent">
-                                {opt.badge}
-                              </span>
+                          <div key={b.subject} className="rounded-xl border border-academic-line p-3 text-xs space-y-1">
+                            <div className="flex items-center justify-between font-semibold">
+                              <span>{b.subject}</span>
+                              <Badge variant="secondary" className="tabular-nums">
+                                {slotTotal > 0 ? slotTotal : b.questionCount} sual
+                              </Badge>
                             </div>
-                            <p className="text-xs text-muted-foreground leading-relaxed">{opt.desc}</p>
-                          </button>
+                            <p className="text-muted-foreground">
+                              {b.bankTopicSlots.length > 0
+                                ? b.bankTopicSlots.map((sl) => `${sl.topic} (${sl.count})`).join(', ')
+                                : 'Fənnin ümumi hovuzundan seçiləcək'}
+                            </p>
+                          </div>
                         );
                       })}
                     </div>
                   </div>
-                )}
-
-                {isBankBlueprintMode ? (
+                ) : isBankBlueprintMode ? (
                   <>
                     {/* Quick Count + Mode Switcher + B Variant */}
                     <div className="academic-card p-4 space-y-4">
@@ -1879,6 +2213,18 @@ export default function CreateAssessmentPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {rawBankQuestions.length > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleAppendRecentQuestions}
+                      className="gap-1.5 rounded-xl border-academic-line"
+                      title="Sual bankına son yüklənən sualları bu imtahana əlavə et"
+                    >
+                      <Clock className="h-3.5 w-3.5 text-academic-accent" />
+                      Son yüklənənləri əlavə et
+                    </Button>
+                  )}
                   {totalStep4Points !== 100 && (
                     <Button
                       variant="outline"
@@ -2041,13 +2387,13 @@ export default function CreateAssessmentPage() {
                           aria-label={`Sual ${idx + 1} balı`}
                         />
                         <span className="text-xs text-muted-foreground">bal</span>
-                        {bankQuestions.length > 0 && (
+                        {rawBankQuestions.length > 0 && (
                           <Button
                             size="icon"
                             variant="ghost"
                             className="h-7 w-7 text-muted-foreground hover:text-academic-accent"
-                            onClick={() => handleSwapQuestionFromBank(idx)}
-                            title="Sual Bankından başqa sualla dəyişdir"
+                            onClick={() => handleOpenSwapDialog(idx)}
+                            title="X mövzu və ya uyğun sualla dəyişdir"
                             aria-label={`Sual ${idx + 1}-i bazadan dəyişdir`}
                           >
                             <RefreshCw className="h-3.5 w-3.5" />
@@ -2331,6 +2677,22 @@ export default function CreateAssessmentPage() {
           </div>
         )}
       </div>
+
+      <QuestionSwapDialog
+        open={swapTargetIdx !== null}
+        onOpenChange={(open) => {
+          if (!open) setSwapTargetIdx(null);
+        }}
+        currentQuestion={swapTargetIdx !== null ? questions[swapTargetIdx] ?? null : null}
+        questionIndex={swapTargetIdx}
+        bankQuestions={rawBankQuestions}
+        usedBankIds={
+          new Set(
+            questions.map((q) => q.bank_question_id).filter((id): id is string => Boolean(id))
+          )
+        }
+        onSelectReplacement={handleApplySwapReplacement}
+      />
 
       {showPrint && (
         <PrintableAssessmentView

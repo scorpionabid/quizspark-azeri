@@ -119,7 +119,12 @@ function buildGradeVariants(rawGrades: string[]): string[] {
       variants.add(`${num}-cı sinif`);
       variants.add(`${num}-cu sinif`);
       variants.add(`${num}-cü sinif`);
+      variants.add(`${num}-ci`);
+      variants.add(`${num}-cı`);
+      variants.add(`${num}-cu`);
+      variants.add(`${num}-cü`);
       variants.add(`${num} sinif`);
+      variants.add(`${num}. sinif`);
     }
   }
   return Array.from(variants);
@@ -985,13 +990,17 @@ export interface BankTopicSummary {
 /**
  * Sual Bankında mövcud olan unikal fənləri, fənn saylarını, sinifləri və mövzuları qaytarır.
  */
-export function useBankCurriculumMeta(subject?: string, gradeOrGrades?: string | string[]) {
+export function useBankCurriculumMeta(
+  subject?: string,
+  gradeOrGrades?: string | string[],
+  includeUntagged: boolean = false
+) {
   const gradeKey = Array.isArray(gradeOrGrades)
     ? gradeOrGrades.join(',')
     : gradeOrGrades || 'all';
 
   return useQuery({
-    queryKey: ['question-bank-curriculum-meta', subject || 'all', gradeKey],
+    queryKey: ['question-bank-curriculum-meta', subject || 'all', gradeKey, includeUntagged],
     queryFn: async () => {
       const { data, error } = await supabase
         .from('question_bank')
@@ -1015,20 +1024,24 @@ export function useBankCurriculumMeta(subject?: string, gradeOrGrades?: string |
       const gradeVariants = new Set(buildGradeVariants(selectedGradesList));
 
       for (const row of rows) {
+        if (row.grade) grades.add(row.grade);
+
+        const matchGrade =
+          gradeVariants.size === 0 ||
+          (row.grade ? gradeVariants.has(row.grade) : includeUntagged);
+
         const inferredSubj = row.subject || null;
-        if (inferredSubj) {
+        if (inferredSubj && matchGrade) {
           subjects.add(inferredSubj);
           subjectCounts[inferredSubj] = (subjectCounts[inferredSubj] || 0) + 1;
         }
-        if (row.grade) grades.add(row.grade);
 
         const matchSub =
           !subject ||
           subject === 'all' ||
           row.subject === subject ||
-          (!row.subject && row.category?.toLowerCase().includes(subject.toLowerCase()));
-        const matchGrade =
-          gradeVariants.size === 0 || (row.grade ? gradeVariants.has(row.grade) : false);
+          (!row.subject &&
+            (includeUntagged || row.category?.toLowerCase().includes(subject.toLowerCase())));
 
         if (matchSub && matchGrade) {
           const t = row.topic || row.category;
@@ -1058,16 +1071,20 @@ export function useBankCurriculumMeta(subject?: string, gradeOrGrades?: string |
  * İmtahan Konstruktoru üçün seçilmiş Fənn + Sinif(lər) üzrə Sual Bankı suallarını qaytarır.
  */
 export function useBankQuestionsForBuilder(
-  subject?: string,
+  subjectOrSubjects?: string | string[],
   gradeOrGrades?: string | string[],
-  enabled: boolean = true
+  enabled: boolean = true,
+  includeUntagged: boolean = false
 ) {
+  const subjectKey = Array.isArray(subjectOrSubjects)
+    ? subjectOrSubjects.join(',')
+    : subjectOrSubjects || 'all';
   const gradeKey = Array.isArray(gradeOrGrades)
     ? gradeOrGrades.join(',')
     : gradeOrGrades || 'all';
 
   return useQuery({
-    queryKey: ['question-bank-builder', subject || 'all', gradeKey],
+    queryKey: ['question-bank-builder', subjectKey, gradeKey, includeUntagged],
     enabled,
     queryFn: async () => {
       let query = supabase
@@ -1082,9 +1099,26 @@ export function useBankQuestionsForBuilder(
         .order('created_at', { ascending: false })
         .range(0, 1999);
 
-      if (subject && subject !== 'all') {
-        const subj = subject.trim();
-        query = query.or(`subject.eq.${subj},and(subject.is.null,category.ilike.%${subj}%)`);
+      const subjectsList = Array.isArray(subjectOrSubjects)
+        ? subjectOrSubjects.map((s) => s.trim()).filter(Boolean)
+        : subjectOrSubjects && subjectOrSubjects !== 'all'
+          ? [subjectOrSubjects.trim()]
+          : [];
+
+      if (subjectsList.length === 1) {
+        const subj = subjectsList[0];
+        if (includeUntagged) {
+          query = query.or(`subject.eq.${subj},subject.is.null,category.ilike.%${subj}%`);
+        } else {
+          query = query.or(`subject.eq.${subj},and(subject.is.null,category.ilike.%${subj}%)`);
+        }
+      } else if (subjectsList.length > 1) {
+        const quoted = subjectsList.map((s) => `"${s.replace(/"/g, '')}"`).join(',');
+        if (includeUntagged) {
+          query = query.or(`subject.in.(${quoted}),subject.is.null`);
+        } else {
+          query = query.in('subject', subjectsList);
+        }
       }
 
       const selectedGradesList = Array.isArray(gradeOrGrades)
@@ -1096,7 +1130,12 @@ export function useBankQuestionsForBuilder(
       if (selectedGradesList.length > 0) {
         const variants = buildGradeVariants(selectedGradesList);
         if (variants.length > 0) {
-          query = query.in('grade', variants);
+          if (includeUntagged) {
+            const quotedVariants = variants.map((v) => `"${v.replace(/"/g, '')}"`).join(',');
+            query = query.or(`grade.in.(${quotedVariants}),grade.is.null`);
+          } else {
+            query = query.in('grade', variants);
+          }
         }
       }
 

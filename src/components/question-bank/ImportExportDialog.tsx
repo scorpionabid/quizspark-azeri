@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Dialog,
   DialogContent,
@@ -9,7 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Upload, Download, Sparkles } from 'lucide-react';
+import { Upload, Download, Sparkles, FileCheck2 } from 'lucide-react';
 import { QuestionBankItem } from '@/hooks/useQuestionBank';
 import { useImportPreview } from '@/hooks/useImportPreview';
 import { ImportTab } from './import-export/ImportTab';
@@ -31,6 +32,7 @@ export function ImportExportDialog({
   onImport,
   isImporting,
 }: ImportExportDialogProps) {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'import' | 'export' | 'ai_import'>('import');
 
   const {
@@ -112,7 +114,18 @@ export function ImportExportDialog({
           </TabsContent>
         </Tabs>
 
-        <DialogFooter>
+        <DialogFooter className="flex-wrap gap-2 sm:justify-between">
+          <Button
+            variant="secondary"
+            className="gap-2"
+            onClick={() => {
+              onOpenChange(false);
+              navigate('/teacher/create-assessment?recent=latest_batch');
+            }}
+          >
+            <FileCheck2 className="h-4 w-4" />
+            Son yüklənənlərdən İmtahan yarat
+          </Button>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Bağla
           </Button>
