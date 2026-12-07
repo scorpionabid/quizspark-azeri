@@ -46,6 +46,7 @@ export function ImportExportDialog({
     isBulkEnhancing,
     resetImportState,
     processFile,
+    processPastedText,
     handleCheckDuplicates,
     handleBulkEnhance,
     handleImport,
@@ -88,6 +89,7 @@ export function ImportExportDialog({
               isBulkEnhancing={isBulkEnhancing}
               isImporting={isImporting}
               onProcessFile={processFile}
+              onProcessPastedText={processPastedText}
               onCheckDuplicates={handleCheckDuplicates}
               onBulkEnhance={handleBulkEnhance}
               onImport={() => handleImport(onImport)}

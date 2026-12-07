@@ -240,6 +240,12 @@ export const FORMAT_INFO: Record<string, string> = {
     'Ən etibarlı və çevik format — 10 fərqli sual tipi: Çoxseçimli (tək/çoxlu cavab), Doğru/Yanlış, Qısa cavab, Uyğunlaşdırma (arrow və siyahı), Ardıcıllıq, Boşluq doldurma, Rəqəmsal, Kod. Şablonu yükləyin, qaydlara uyğun hazırlayın — sıfıra yaxın xəta əldə edin.',
   moodle_xml:
     'Moodle LMS-dən export edilmiş XML fayllar üçün. Base64 kodlu şəkillər avtomatik Supabase-ə yüklənir. Dəstəklənən tiplər: multichoice, truefalse, shortanswer, essay, matching, numerical, cloze.',
+  excel:
+    'Birbaşa Excel (.xlsx / .xls) faylları üçün. Fənn, Sinif, Mövzu, Standart, Səviyyə, Sual, A-E, Cavab və Şəkil (URL) sütunlarını dəstəkləyir.',
+  docx:
+    'Word (.docx) faylları üçün — sənədin içindəki şəkillər avtomatik çıxarılıb Supabase Storage-a yüklənir.',
+  pdf:
+    'Mətn əsaslı PDF test faylları üçün. Skan olunmuş (şəkil) PDF-lər üçün "Ağıllı Import (AI)" bölməsindən istifadə edin.',
 };
 
 export const AI_STAGE_LABELS: Record<string, string> = {
@@ -250,4 +256,13 @@ export const AI_STAGE_LABELS: Record<string, string> = {
   error: 'Xəta baş verdi',
 };
 
-export type ImportFormat = 'json' | 'csv' | 'aiken' | 'gift' | 'markdown' | 'moodle_xml';
+export type ImportFormat =
+  | 'json'
+  | 'csv'
+  | 'aiken'
+  | 'gift'
+  | 'markdown'
+  | 'moodle_xml'
+  | 'excel'
+  | 'docx'
+  | 'pdf';

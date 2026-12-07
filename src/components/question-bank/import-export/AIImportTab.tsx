@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { useAIImport } from '@/hooks/useAIImport';
 import { ImportPreviewTable } from '@/components/question-bank/ImportPreviewTable';
 import { PreviewQuestion } from '@/utils/parsers/types';
+import { renderPdfPagesToImages } from '@/utils/import-parsers';
 import { AI_STAGE_LABELS } from './constants';
 
 interface AIImportTabProps {
@@ -34,39 +35,96 @@ export function AIImportTab({
   onResetImport,
 }: AIImportTabProps) {
   const [aiPasteText, setAiPasteText] = useState('');
-  const [aiImageBase64, setAiImageBase64] = useState<string | null>(null);
+  const [aiImages, setAiImages] = useState<string[]>([]);
+  const [isRenderingPdf, setIsRenderingPdf] = useState(false);
   const aiImageInputRef = useRef<HTMLInputElement>(null);
   const { importWithAI, isAiImporting, aiStage, aiProgress } = useAIImport();
 
   const handleClear = () => {
     setAiPasteText('');
-    setAiImageBase64(null);
+    setAiImages([]);
     onResetImport();
   };
 
   const handleAIImport = async () => {
     onResetImport();
-    const parsed = await importWithAI(aiPasteText || null, aiImageBase64);
-    if (parsed) {
-      onPreviewChange(parsed as PreviewQuestion[]);
-      toast.success(`${parsed.length} sual AI tərəfindən uğurla analiz edildi.`);
+    const collected: PreviewQuestion[] = [];
+
+    if (aiImages.length === 0) {
+      const parsed = await importWithAI(aiPasteText || null, null);
+      if (parsed) collected.push(...(parsed as PreviewQuestion[]));
+    } else {
+      for (let i = 0; i < aiImages.length; i++) {
+        const parsed = await importWithAI(i === 0 ? aiPasteText || null : null, aiImages[i]);
+        if (parsed) collected.push(...(parsed as PreviewQuestion[]));
+      }
+    }
+
+    if (collected.length > 0) {
+      onPreviewChange(collected);
+      toast.success(`${collected.length} sual AI tərəfindən uğurla analiz edildi.`);
     }
   };
 
-  const handleAiImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
+  const handleAiFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+
+    for (const file of files) {
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        setIsRenderingPdf(true);
+        try {
+          toast.info('PDF səhifələri oxunur...');
+          const pages = await renderPdfPagesToImages(file, 5);
+          if (pages.length > 0) {
+            setAiImages((prev) => [...prev, ...pages]);
+            toast.success(`PDF-dən ${pages.length} səhifə əlavə edildi`);
+          }
+        } catch {
+          toast.error('PDF səhifələrini oxumaq mümkün olmadı');
+        } finally {
+          setIsRenderingPdf(false);
+        }
+      } else if (file.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (typeof reader.result === 'string') {
+            setAiImages((prev) => [...prev, reader.result as string]);
+          }
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+    e.target.value = '';
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imageItems = items.filter((it) => it.type.startsWith('image/'));
+    if (imageItems.length === 0) return;
+
+    e.preventDefault();
+    for (const item of imageItems) {
+      const blob = item.getAsFile();
+      if (!blob) continue;
       const reader = new FileReader();
-      reader.onloadend = () => setAiImageBase64(reader.result as string);
-      reader.readAsDataURL(file);
+      reader.onloadend = () => {
+        if (typeof reader.result === 'string') {
+          setAiImages((prev) => [...prev, reader.result as string]);
+          toast.success('Ekran şəkli (Ctrl+V) əlavə edildi');
+        }
+      };
+      reader.readAsDataURL(blob);
     }
   };
 
   return (
-    <div className="space-y-4 mt-4">
+    <div className="space-y-4 mt-4" onPaste={handlePaste}>
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <label className="text-sm font-medium">Mətni yapışdırın və ya şəkil yükləyin</label>
+          <label className="text-sm font-medium">
+            Mətni yapışdırın, Ctrl+V ilə şəkil atın və ya PDF/şəkil yükləyin
+          </label>
           <Button variant="outline" size="sm" className="text-xs h-8" onClick={handleClear}>
             Təmizlə
           </Button>
@@ -79,41 +137,47 @@ export function AIImportTab({
           onChange={(e) => setAiPasteText(e.target.value)}
         />
 
-        {/* Image upload */}
+        {/* Image / PDF upload */}
         <div className="flex flex-wrap gap-3">
           <Button
             variant="outline"
-            className="flex-1 border-dashed h-20 flex-col gap-2"
+            className="flex-1 min-w-[180px] border-dashed h-20 flex-col gap-1.5"
             onClick={() => aiImageInputRef.current?.click()}
+            disabled={isRenderingPdf}
           >
             <ImageIcon className="h-6 w-6 text-muted-foreground" />
-            <span className="text-xs">Şəkildən Oxu (OCR)</span>
+            <span className="text-xs">
+              {isRenderingPdf ? 'PDF səhifələri hazırlanır...' : 'Şəkil (çoxlu) və ya PDF Yüklə (OCR)'}
+            </span>
           </Button>
           <input
             type="file"
             ref={aiImageInputRef}
             className="hidden"
-            accept="image/*"
-            onChange={handleAiImageSelect}
+            accept="image/*,.pdf"
+            multiple
+            onChange={handleAiFileSelect}
           />
 
           <AnimatePresence>
-            {aiImageBase64 && (
+            {aiImages.map((imgSrc, idx) => (
               <motion.div
+                key={`${idx}_${imgSrc.slice(20, 40)}`}
                 initial={{ opacity: 0, scale: 0.8 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.8 }}
                 className="relative w-20 h-20 rounded border overflow-hidden bg-muted group"
               >
-                <img src={aiImageBase64} alt="Preview" className="w-full h-full object-cover" />
+                <img src={imgSrc} alt={`Preview ${idx + 1}`} className="w-full h-full object-cover" />
                 <button
-                  onClick={() => setAiImageBase64(null)}
+                  type="button"
+                  onClick={() => setAiImages((prev) => prev.filter((_, i) => i !== idx))}
                   className="absolute top-1 right-1 bg-background/80 rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
                 >
                   <CloseIcon className="h-3 w-3" />
                 </button>
               </motion.div>
-            )}
+            ))}
           </AnimatePresence>
         </div>
 
@@ -141,7 +205,7 @@ export function AIImportTab({
         {importPreview.length === 0 && (
           <Button
             onClick={handleAIImport}
-            disabled={isAiImporting || (!aiPasteText && !aiImageBase64)}
+            disabled={isAiImporting || isRenderingPdf || (!aiPasteText && aiImages.length === 0)}
             className="w-full premium-gradient border-0 text-white font-bold"
           >
             {isAiImporting ? (

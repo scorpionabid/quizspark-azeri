@@ -11,6 +11,9 @@ export { parseMarkdownFull };
 export { parseJsonImport } from './parsers/json-parser';
 export { parseCsvImport, parseCsvLine } from './parsers/csv-parser';
 export { parseMoodleXML } from './parsers/moodle-xml-parser';
+export { parseExcelImport, buildExcelTemplateBlob } from './parsers/excel-parser';
+export { parseDocxImport } from './parsers/docx-parser';
+export { parsePdfImport, extractPdfRawText, renderPdfPagesToImages } from './parsers/pdf-parser';
 
 /**
  * Legacy wrapper — köhnə kodla uyğunluq üçün.

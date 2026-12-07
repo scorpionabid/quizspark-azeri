@@ -15,9 +15,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { Upload, AlertCircle, FileDown, HelpCircle, AlertTriangle } from 'lucide-react';
+import { Upload, AlertCircle, FileDown, HelpCircle, AlertTriangle, ClipboardPaste } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ParseWarning } from '@/utils/import-parsers';
+import { Textarea } from '@/components/ui/textarea';
+import { ParseWarning, buildExcelTemplateBlob } from '@/utils/import-parsers';
 import { ImportPreviewTable } from '@/components/question-bank/ImportPreviewTable';
 import { PreviewQuestion } from '@/utils/parsers/types';
 import { FORMAT_INFO, TEMPLATES, ImportFormat } from './constants';
@@ -33,6 +34,7 @@ interface ImportTabProps {
   isBulkEnhancing: boolean;
   isImporting?: boolean;
   onProcessFile: (file: File, format: ImportFormat) => Promise<void>;
+  onProcessPastedText?: (text: string) => Promise<void>;
   onCheckDuplicates: () => Promise<void>;
   onBulkEnhance: () => Promise<void>;
   onImport: () => void;
@@ -49,13 +51,16 @@ export function ImportTab({
   isBulkEnhancing,
   isImporting,
   onProcessFile,
+  onProcessPastedText,
   onCheckDuplicates,
   onBulkEnhance,
   onImport,
   onPreviewChange,
 }: ImportTabProps) {
-  const [importFormat, setImportFormat] = useState<ImportFormat>('markdown');
+  const [importFormat, setImportFormat] = useState<ImportFormat>('excel');
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [showPasteBox, setShowPasteBox] = useState(false);
+  const [pasteText, setPasteText] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -79,12 +84,16 @@ export function ImportTab({
   };
 
   const handleDownloadTemplate = () => {
-    const content = TEMPLATES[importFormat];
+    if (importFormat === 'excel') {
+      downloadFile(buildExcelTemplateBlob(), 'sual-shabloni.xlsx');
+      return;
+    }
+    const content = TEMPLATES[importFormat] ?? TEMPLATES.markdown;
     let type = 'text/plain';
     let ext = 'txt';
     if (importFormat === 'json') { type = 'application/json'; ext = 'json'; }
     else if (importFormat === 'csv') { type = 'text/csv'; ext = 'csv'; }
-    else if (importFormat === 'markdown') ext = 'md';
+    else if (importFormat === 'markdown' || importFormat === 'docx' || importFormat === 'pdf') ext = 'md';
     else if (importFormat === 'moodle_xml') { type = 'application/xml'; ext = 'xml'; }
     downloadFile(new Blob([content], { type }), `sual-shabloni-${importFormat}.${ext}`);
   };
@@ -102,20 +111,63 @@ export function ImportTab({
               <SelectValue placeholder="Formatı seçin" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="json">JSON</SelectItem>
-              <SelectItem value="csv">CSV (Excel)</SelectItem>
-              <SelectItem value="aiken">Aiken (.txt)</SelectItem>
-              <SelectItem value="gift">GIFT (.txt)</SelectItem>
+              <SelectItem value="excel">Excel (.xlsx / .xls)</SelectItem>
+              <SelectItem value="docx">Word (.docx — şəkillər daxil)</SelectItem>
+              <SelectItem value="pdf">PDF (.pdf)</SelectItem>
               <SelectItem value="markdown">Markdown (.md)</SelectItem>
               <SelectItem value="moodle_xml">Moodle XML (.xml)</SelectItem>
+              <SelectItem value="csv">CSV</SelectItem>
+              <SelectItem value="json">JSON</SelectItem>
+              <SelectItem value="aiken">Aiken (.txt)</SelectItem>
+              <SelectItem value="gift">GIFT (.txt)</SelectItem>
             </SelectContent>
           </Select>
         </div>
+        {onProcessPastedText && (
+          <Button
+            type="button"
+            variant={showPasteBox ? 'secondary' : 'outline'}
+            onClick={() => setShowPasteBox((v) => !v)}
+            title="Fayl yaratmadan mətni birbaşa yapışdır"
+          >
+            <ClipboardPaste className="h-4 w-4 mr-2" />
+            Mətn yapışdır
+          </Button>
+        )}
         <Button variant="outline" onClick={handleDownloadTemplate} title="Şablonu Yüklə">
           <FileDown className="h-4 w-4 mr-2" />
           Şablon
         </Button>
       </div>
+
+      {showPasteBox && onProcessPastedText && (
+        <div className="space-y-2 rounded-lg border p-3 bg-muted/30">
+          <Textarea
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            placeholder="Word və ya ChatGPT-dən kopyaladığınız sualları (məs: 1. Sual? A) ... Cavab: A) buraya yapışdırın..."
+            className="min-h-[120px] font-mono text-xs"
+          />
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setShowPasteBox(false)}
+            >
+              Bağla
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => onProcessPastedText(pasteText)}
+              disabled={!pasteText.trim()}
+            >
+              Mətni Analiz Et
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div className="flex items-center gap-2 text-xs text-muted-foreground p-2 bg-muted/50 rounded">
         <TooltipProvider>
@@ -153,8 +205,16 @@ export function ImportTab({
         <p className="font-medium">
           {isDraggingOver ? 'Faylı buraxın!' : 'Fayl seçin və ya buraya sürükləyin'}
         </p>
-        <p className="text-sm text-muted-foreground mt-1">JSON, CSV, Aiken, GIFT, Markdown və ya Moodle XML</p>
-        <input ref={fileInputRef} type="file" accept=".json,.csv,.txt,.md,.xml" onChange={handleFileSelect} className="hidden" />
+        <p className="text-sm text-muted-foreground mt-1">
+          Excel (.xlsx), Word (.docx), PDF, Markdown, Moodle XML, CSV, JSON, Aiken, GIFT
+        </p>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".xlsx,.xls,.docx,.pdf,.json,.csv,.txt,.md,.xml"
+          onChange={handleFileSelect}
+          className="hidden"
+        />
       </motion.div>
 
       {importError && (

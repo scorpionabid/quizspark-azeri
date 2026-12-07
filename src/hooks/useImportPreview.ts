@@ -13,6 +13,9 @@ import {
   parseJsonImport,
   parseCsvImport,
   parseMoodleXML,
+  parseExcelImport,
+  parseDocxImport,
+  parsePdfImport,
 } from '@/utils/import-parsers';
 import { formatQuestionsForImport } from '@/components/question-bank/import-export/utils';
 import { ImportFormat } from '@/components/question-bank/import-export/constants';
@@ -142,6 +145,7 @@ interface UseImportPreviewReturn {
   isBulkEnhancing: boolean;
   resetImportState: () => void;
   processFile: (file: File, format: ImportFormat) => Promise<void>;
+  processPastedText: (text: string) => Promise<void>;
   handleCheckDuplicates: () => Promise<void>;
   handleBulkEnhance: () => Promise<void>;
   handleImport: (
@@ -166,46 +170,70 @@ export function useImportPreview(): UseImportPreviewReturn {
     setImportStats(null);
   }, []);
 
-  const processFile = useCallback(async (file: File, format: ImportFormat): Promise<void> => {
+  const processFile = useCallback(async (file: File, _format: ImportFormat): Promise<void> => {
     resetImportState();
     try {
-      const content = await readFileWithEncoding(file);
-      const detected = detectFormat(content);
-
+      const lowerName = file.name.toLowerCase();
       let parsed: PreviewQuestion[] = [];
       let invalidCount = 0;
 
-      if (detected === 'json') {
-        const r = parseJsonImport(content);
-        parsed = r.questions;
+      if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
+        const buffer = await file.arrayBuffer();
+        const r = parseExcelImport(buffer);
+        parsed = await hydrateEmbeddedImages(r.questions);
         invalidCount = r.invalidCount;
-      } else if (detected === 'csv') {
-        const r = parseCsvImport(content);
-        parsed = r.questions;
-        invalidCount = r.invalidCount;
-      } else if (detected === 'aiken') {
-        parsed = parseAiken(content) as PreviewQuestion[];
-      } else if (detected === 'gift') {
-        parsed = parseGIFT(content) as PreviewQuestion[];
-      } else if (detected === 'moodle_xml') {
-        const r = parseMoodleXML(content);
-
-        // Propagate XML parse errors as user-visible messages
-        if (r.parseError && r.questions.length === 0) {
-          throw new Error(r.parseError);
+      } else if (lowerName.endsWith('.docx')) {
+        const buffer = await file.arrayBuffer();
+        const r = await parseDocxImport(buffer);
+        setImportWarnings(r.warnings);
+        invalidCount = r.warnings.filter((w) => w.severity === 'error').length;
+        parsed = await hydrateEmbeddedImages(r.questions);
+      } else if (lowerName.endsWith('.pdf')) {
+        const r = await parsePdfImport(file);
+        if (r.questions.length === 0) {
+          throw new Error(
+            'PDF faylından strukturlaşdırılmış sual tapılmadı (skan edilmiş və ya xüsusi formatlı ola bilər). "Ağıllı Import (AI)" bölməsində PDF-i yükləyərək OCR ilə oxuda bilərsiniz.'
+          );
         }
-
-        parsed = r.questions;
-        invalidCount = r.invalidCount;
-        parsed = await hydrateEmbeddedImages(parsed);
+        setImportWarnings(r.warnings);
+        invalidCount = r.warnings.filter((w) => w.severity === 'error').length;
+        parsed = await hydrateEmbeddedImages(r.questions);
       } else {
-        const result = parseMarkdownFull(content);
-        parsed = result.questions as PreviewQuestion[];
-        setImportWarnings(result.warnings);
-        invalidCount = result.warnings.filter((w) => w.severity === 'error').length;
+        const content = await readFileWithEncoding(file);
+        const detected = detectFormat(content);
 
-        // Markdown içindəki data-URI şəkilləri də avtomatik yüklə
-        parsed = await hydrateEmbeddedImages(parsed);
+        if (detected === 'json') {
+          const r = parseJsonImport(content);
+          parsed = r.questions;
+          invalidCount = r.invalidCount;
+        } else if (detected === 'csv') {
+          const r = parseCsvImport(content);
+          parsed = r.questions;
+          invalidCount = r.invalidCount;
+        } else if (detected === 'aiken') {
+          parsed = parseAiken(content) as PreviewQuestion[];
+        } else if (detected === 'gift') {
+          parsed = parseGIFT(content) as PreviewQuestion[];
+        } else if (detected === 'moodle_xml') {
+          const r = parseMoodleXML(content);
+
+          // Propagate XML parse errors as user-visible messages
+          if (r.parseError && r.questions.length === 0) {
+            throw new Error(r.parseError);
+          }
+
+          parsed = r.questions;
+          invalidCount = r.invalidCount;
+          parsed = await hydrateEmbeddedImages(parsed);
+        } else {
+          const result = parseMarkdownFull(content);
+          parsed = result.questions as PreviewQuestion[];
+          setImportWarnings(result.warnings);
+          invalidCount = result.warnings.filter((w) => w.severity === 'error').length;
+
+          // Markdown içindəki data-URI şəkilləri də avtomatik yüklə
+          parsed = await hydrateEmbeddedImages(parsed);
+        }
       }
 
       if (parsed.length === 0) {
@@ -216,6 +244,44 @@ export function useImportPreview(): UseImportPreviewReturn {
       setImportPreview(parsed);
     } catch (error) {
       setImportError(error instanceof Error ? error.message : 'Fayl oxunarkən xəta baş verdi');
+    }
+  }, [resetImportState]);
+
+  const processPastedText = useCallback(async (text: string): Promise<void> => {
+    resetImportState();
+    try {
+      const trimmed = text.trim();
+      if (!trimmed) {
+        throw new Error('Zəhmət olmasa sual mətnini yapışdırın.');
+      }
+      const detected = detectFormat(trimmed);
+      let parsed: PreviewQuestion[] = [];
+      let invalidCount = 0;
+
+      if (detected === 'json') {
+        const r = parseJsonImport(trimmed);
+        parsed = r.questions;
+        invalidCount = r.invalidCount;
+      } else if (detected === 'aiken') {
+        parsed = parseAiken(trimmed) as PreviewQuestion[];
+      } else if (detected === 'gift') {
+        parsed = parseGIFT(trimmed) as PreviewQuestion[];
+      } else {
+        const result = parseMarkdownFull(trimmed);
+        parsed = result.questions as PreviewQuestion[];
+        setImportWarnings(result.warnings);
+        invalidCount = result.warnings.filter((w) => w.severity === 'error').length;
+        parsed = await hydrateEmbeddedImages(parsed);
+      }
+
+      if (parsed.length === 0) {
+        throw new Error('Yapışdırılan mətndən sual tanınmadı. AI ilə oxumaq üçün "Ağıllı Import (AI)" bölməsini sınayın.');
+      }
+
+      setImportStats({ total: parsed.length + invalidCount, invalid: invalidCount });
+      setImportPreview(parsed);
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : 'Mətn emal edilərkən xəta baş verdi');
     }
   }, [resetImportState]);
 
@@ -337,6 +403,7 @@ export function useImportPreview(): UseImportPreviewReturn {
     isBulkEnhancing,
     resetImportState,
     processFile,
+    processPastedText,
     handleCheckDuplicates,
     handleBulkEnhance,
     handleImport,
