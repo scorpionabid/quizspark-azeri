@@ -659,6 +659,30 @@ export default function CreateAssessmentPage() {
       : questionCount;
 
   const totalSinaqQuestions = sinaqBuckets.reduce((sum, b) => sum + b.questionCount, 0);
+  const sinaqTopicCount = sinaqBuckets.reduce(
+    (sum, b) =>
+      sum +
+      (sourceMode !== 'ai'
+        ? b.bankTopicSlots.length
+        : b.selectedTopicIds.length + b.customTopics.length),
+    0
+  );
+  const sinaqEffectiveQuestionCount = sinaqBuckets.reduce(
+    (sum, b) =>
+      sum +
+      (sourceMode !== 'ai' && b.bankTopicSlots.length > 0
+        ? b.bankTopicSlots.reduce((x, sl) => x + sl.count, 0)
+        : b.questionCount),
+    0
+  );
+  const sinaqEffectiveTotalPoints = sinaqBuckets.reduce(
+    (sum, b) =>
+      sum +
+      (sourceMode !== 'ai' && b.bankTopicSlots.length > 0
+        ? b.bankTopicSlots.reduce((x, sl) => x + sl.count * sl.pointsPerQuestion, 0)
+        : b.questionCount * 10),
+    0
+  );
 
   const gradeDisplayLabel =
     selectedGrades.length === 0
@@ -2102,18 +2126,22 @@ export default function CreateAssessmentPage() {
                   <div className="flex items-center justify-between gap-2 border-b border-dashed border-academic-line pb-1.5">
                     <span className="text-muted-foreground">Mövzular</span>
                     <span className="font-semibold text-academic-ink">
-                      {isBankBlueprintMode ? blueprintSlots.length : selectedTopicIds.length + customTopics.length}
+                      {assessmentType === 'sinaq'
+                        ? sinaqTopicCount
+                        : isBankBlueprintMode
+                          ? blueprintSlots.length
+                          : selectedTopicIds.length + customTopics.length}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 border-b border-dashed border-academic-line pb-1.5">
                     <span className="text-muted-foreground">Suallar</span>
                     <span className="font-bold text-academic-ink">
-                      {isBankBlueprintMode
-                        ? planMode === 'row_plan'
-                          ? rowPlan.length
-                          : blueprintTotalCount
-                        : assessmentType === 'sinaq'
-                          ? totalSinaqQuestions
+                      {assessmentType === 'sinaq'
+                        ? sinaqEffectiveQuestionCount
+                        : isBankBlueprintMode
+                          ? planMode === 'row_plan'
+                            ? rowPlan.length
+                            : blueprintTotalCount
                           : effectiveCount}{' '}
                       sual
                     </span>
@@ -2121,23 +2149,25 @@ export default function CreateAssessmentPage() {
                   <div className="flex items-center justify-between gap-2 pt-1 text-sm">
                     <span className="font-bold text-academic-ink">Cəmi bal</span>
                     <span className="font-extrabold text-academic-accent">
-                      {isBankBlueprintMode
-                        ? planMode === 'row_plan'
-                          ? rowPlan.reduce((s, r) => s + r.points, 0)
-                          : blueprintSlots.reduce(
-                              (s, slot) =>
-                                s +
-                                Math.round(
-                                  slot.count *
-                                    (slot.useBankWeight
-                                      ? (bankTopicStatsMap.get(slot.topic)?.avgWeight ?? slot.pointsPerQuestion)
-                                      : slot.pointsPerQuestion)
-                                ),
-                              0
-                            )
-                        : useMixedTypes
-                          ? mixedTotalPoints
-                          : 100}{' '}
+                      {assessmentType === 'sinaq'
+                        ? sinaqEffectiveTotalPoints
+                        : isBankBlueprintMode
+                          ? planMode === 'row_plan'
+                            ? rowPlan.reduce((s, r) => s + r.points, 0)
+                            : blueprintSlots.reduce(
+                                (s, slot) =>
+                                  s +
+                                  Math.round(
+                                    slot.count *
+                                      (slot.useBankWeight
+                                        ? (bankTopicStatsMap.get(slot.topic)?.avgWeight ?? slot.pointsPerQuestion)
+                                        : slot.pointsPerQuestion)
+                                  ),
+                                0
+                              )
+                          : useMixedTypes
+                            ? mixedTotalPoints
+                            : 100}{' '}
                       bal
                     </span>
                   </div>
@@ -2147,8 +2177,10 @@ export default function CreateAssessmentPage() {
                   onClick={handleGenerate}
                   disabled={
                     isGenerating ||
-                    (isBankBlueprintMode &&
-                      (planMode === 'row_plan' ? rowPlan.length === 0 : blueprintTotalCount === 0))
+                    (assessmentType === 'sinaq'
+                      ? sinaqEffectiveQuestionCount === 0
+                      : isBankBlueprintMode &&
+                        (planMode === 'row_plan' ? rowPlan.length === 0 : blueprintTotalCount === 0))
                   }
                   className="w-full h-11 rounded-xl bg-academic-accent text-white hover:bg-academic-accent-deep font-semibold gap-2"
                 >
