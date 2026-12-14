@@ -12,6 +12,7 @@ export interface Message {
     content: string;
     is_read: boolean;
     created_at: string;
+    quiz_id?: string | null;
 }
 
 export interface Conversation {
@@ -23,6 +24,7 @@ export interface Conversation {
     last_message: string;
     last_message_at: string;
     unread_count: number;
+    last_quiz_id?: string | null;
 }
 
 /**
@@ -139,7 +141,7 @@ export function useSendMessage() {
     const { data: supportAdminId } = useSupportAdminId();
 
     return useMutation({
-        mutationFn: async ({ content, receiverId }: { content: string; receiverId?: string }) => {
+        mutationFn: async ({ content, receiverId, quizId }: { content: string; receiverId?: string; quizId?: string }) => {
             if (!user) throw new Error("Giriş edilməyib");
 
             const trimmed = content.trim();
@@ -168,6 +170,7 @@ export function useSendMessage() {
                     sender_id: user.id,
                     receiver_id: targetId,
                     content: trimmed,
+                    quiz_id: quizId || null,
                 }) as any)
                 .select()
                 .single();
@@ -185,7 +188,17 @@ export function useSendMessage() {
                     return [...old, newMessage];
                 }
             );
+            queryClient.setQueryData(
+                ['direct-messages', user?.id, newMessage.receiver_id],
+                (old: Message[] | undefined) => {
+                    if (!old) return [newMessage];
+                    if (old.some(m => m.id === newMessage.id)) return old;
+                    return [...old, newMessage];
+                }
+            );
             queryClient.invalidateQueries({ queryKey: ['admin-conversations'] });
+            queryClient.invalidateQueries({ queryKey: ['user-conversations'] });
+            queryClient.invalidateQueries({ queryKey: ['direct-messages'] });
         },
         onError: (error: Error) => {
             toast.error("Mesaj göndərilə bilmədi: " + error.message);
@@ -215,8 +228,10 @@ export function useMarkAsRead() {
         },
         onSuccess: (_, senderId) => {
             queryClient.invalidateQueries({ queryKey: ['admin-conversations'] });
+            queryClient.invalidateQueries({ queryKey: ['user-conversations'] });
             queryClient.invalidateQueries({ queryKey: ['user-unread-support-count'] });
             queryClient.invalidateQueries({ queryKey: ['support-messages', user?.id, senderId] });
+            queryClient.invalidateQueries({ queryKey: ['direct-messages', user?.id, senderId] });
         }
     });
 }
@@ -351,4 +366,132 @@ export function useUserUnreadMessagesCount() {
         enabled: !!user,
         staleTime: 30 * 1000,
     });
+}
+
+/**
+ * Hook for any logged-in user (student/teacher/admin) to view their direct conversations
+ */
+export function useUserConversations() {
+    const { user } = useAuth();
+    const queryClient = useQueryClient();
+
+    useEffect(() => {
+        if (!user) return;
+
+        const channel = supabase
+            .channel(`user_conversations_channel_${user.id}`)
+            .on(
+                'postgres_changes' as any,
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'support_messages',
+                },
+                (payload) => {
+                    const msg = (payload.new || payload.old) as Partial<Message> | undefined;
+                    if (!msg || msg.sender_id === user.id || msg.receiver_id === user.id) {
+                        queryClient.invalidateQueries({ queryKey: ['user-conversations', user.id] });
+                        queryClient.invalidateQueries({ queryKey: ['user-unread-support-count'] });
+                    }
+                }
+            )
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(channel);
+        };
+    }, [user, queryClient]);
+
+    return useQuery({
+        queryKey: ['user-conversations', user?.id],
+        queryFn: async () => {
+            if (!user) return [];
+
+            const { data, error } = await (supabase.rpc as any)('get_user_conversations');
+            if (error) throw error;
+
+            return ((data || []) as any[]).map((conv) => ({
+                ...conv,
+                unread_count: Number(conv.unread_count || 0),
+            })) as Conversation[];
+        },
+        enabled: !!user,
+    });
+}
+
+/**
+ * Hook for fetching direct messages between the current user and another user
+ */
+export function useDirectMessages(otherUserId?: string) {
+    const { user } = useAuth();
+    const queryClient = useQueryClient();
+
+    const queryKey = useMemo(
+        () => ['direct-messages', user?.id, otherUserId],
+        [user?.id, otherUserId]
+    );
+
+    const { data: messages, isLoading } = useQuery({
+        queryKey,
+        queryFn: async () => {
+            if (!user || !otherUserId) return [];
+
+            const { data, error } = await (supabase
+                .from('support_messages' as any)
+                .select('*')
+                .or(
+                    `and(sender_id.eq.${user.id},receiver_id.eq.${otherUserId}),and(sender_id.eq.${otherUserId},receiver_id.eq.${user.id})`
+                )
+                .order('created_at', { ascending: true }) as any);
+
+            if (error) throw error;
+            return (data as unknown) as Message[];
+        },
+        enabled: !!user && !!otherUserId,
+    });
+
+    useEffect(() => {
+        if (!user || !otherUserId) return;
+
+        const channel = supabase
+            .channel(`direct_messages_realtime_${user.id}_${otherUserId}`)
+            .on(
+                'postgres_changes' as any,
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'support_messages',
+                },
+                (payload) => {
+                    const newMessage = payload.new as Message | undefined;
+                    if (!newMessage) return;
+
+                    const isRelevant =
+                        (newMessage.sender_id === user.id && newMessage.receiver_id === otherUserId) ||
+                        (newMessage.sender_id === otherUserId && newMessage.receiver_id === user.id);
+
+                    if (!isRelevant) return;
+
+                    if (payload.eventType === 'INSERT') {
+                        queryClient.setQueryData(queryKey, (old: Message[] | undefined) => {
+                            if (!old) return [newMessage];
+                            if (old.some(m => m.id === newMessage.id)) return old;
+                            return [...old, newMessage];
+                        });
+                    } else {
+                        queryClient.invalidateQueries({ queryKey });
+                    }
+
+                    queryClient.invalidateQueries({ queryKey: ['user-conversations', user.id] });
+                    queryClient.invalidateQueries({ queryKey: ['user-unread-support-count'] });
+                }
+            )
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(channel);
+        };
+    }, [user, otherUserId, queryClient, queryKey]);
+
+    return { messages, isLoading };
 }

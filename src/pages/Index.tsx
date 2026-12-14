@@ -5,11 +5,14 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { QuizCard } from "@/components/quiz/QuizCard";
+import { MessageCreatorDialog } from "@/components/quiz/MessageCreatorDialog";
 import { CategoryFilter, Category } from "@/components/quiz/CategoryFilter";
 import { QuizFilters, QuizFilterValues } from "@/components/quiz/QuizFilters";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { usePublicQuizzes, useQuizzesMeta } from "@/hooks/useQuizzes";
+import { usePublicQuizzes, useQuizzesMeta, Quiz } from "@/hooks/useQuizzes";
+import { useQuizCreators } from "@/hooks/useQuizCreators";
+import { toast } from "sonner";
 import { getSubjectIcon } from "@/lib/constants/subjects";
 import { PageLoader } from "@/components/ui/loading-spinner";
 import { StudentLearningHub } from "@/components/student/StudentLearningHub";
@@ -29,6 +32,7 @@ export default function Index() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [filters, setFilters] = useState<QuizFilterValues>(defaultFilters);
   const [visibleCount, setVisibleCount] = useState(8);
+  const [messageQuiz, setMessageQuiz] = useState<Quiz | null>(null);
 
   useEffect(() => {
     setVisibleCount(8);
@@ -37,6 +41,8 @@ export default function Index() {
   const { data: quizzes = [], isLoading: quizzesLoading } = usePublicQuizzes();
   const quizIds = useMemo(() => quizzes.map(q => q.id), [quizzes]);
   const { data: quizMeta = {} } = useQuizzesMeta(quizIds);
+  const creatorIds = useMemo(() => quizzes.map(q => q.creator_id).filter(Boolean), [quizzes]);
+  const { data: creatorsMap = {} } = useQuizCreators(creatorIds);
 
   const isGuest = !user || user.role === 'guest';
 
@@ -161,12 +167,21 @@ export default function Index() {
     navigate(`/quiz/${quiz.id}`);
   };
 
-  const handlePreviewQuiz = (quiz: import("@/hooks/useQuizzes").Quiz) => {
+  const handlePreviewQuiz = (quiz: Quiz) => {
     if (quiz.exam_category === 'official_exam') {
       navigate('/imtahan');
       return;
     }
     navigate(`/quiz/${quiz.id}?preview=true`);
+  };
+
+  const handleMessageCreator = (quiz: Quiz) => {
+    if (!user || user.role === 'guest') {
+      toast.info("Müəllimə mesaj yazmaq üçün daxil olun");
+      navigate('/auth');
+      return;
+    }
+    setMessageQuiz(quiz);
   };
 
   const handleClearFilters = () => {
@@ -359,6 +374,8 @@ export default function Index() {
                   onPlay={handlePlayQuiz}
                   onPreview={handlePreviewQuiz}
                   isGuest={isGuest}
+                  creator={creatorsMap[quiz.creator_id]}
+                  onMessageCreator={handleMessageCreator}
                 />
               ))}
             </div>
@@ -385,6 +402,8 @@ export default function Index() {
                   onPlay={handlePlayQuiz}
                   onPreview={handlePreviewQuiz}
                   isGuest={isGuest}
+                  creator={creatorsMap[quiz.creator_id]}
+                  onMessageCreator={handleMessageCreator}
                 />
               ))}
             </div>
@@ -426,6 +445,8 @@ export default function Index() {
                         onPlay={handlePlayQuiz}
                         onPreview={handlePreviewQuiz}
                         isGuest={isGuest}
+                        creator={creatorsMap[quiz.creator_id]}
+                        onMessageCreator={handleMessageCreator}
                       />
                     </motion.div>
                   ))}
@@ -459,6 +480,15 @@ export default function Index() {
           )}
         </div>
       </section>
+
+      <MessageCreatorDialog
+        open={!!messageQuiz}
+        onOpenChange={(open) => {
+          if (!open) setMessageQuiz(null);
+        }}
+        quiz={messageQuiz}
+        creator={messageQuiz ? creatorsMap[messageQuiz.creator_id] : null}
+      />
     </div>
   );
 }

@@ -79,7 +79,7 @@ export function AppSidebar() {
         { title: t('nav_career', 'Karyera Bələdçisi'), url: "/career/test", icon: Compass, roles: ['admin', 'student', 'guest'] },
         { title: t('nav_progress', 'İnkişaf & AI Tyutor'), url: "/progress", icon: TrendingUp, roles: ['admin', 'student', 'guest'] },
         { title: t('nav_leaderboard', 'Liderlik Lövhəsi'), url: "/leaderboard", icon: Trophy, roles: ['admin', 'student'] },
-        { title: t('nav_support', 'Dəstək'), url: "/support", icon: MessageCircle, roles: ['teacher', 'student'] },
+        { title: t('nav_messages', 'Mesajlar'), url: "/support", icon: MessageCircle, roles: ['teacher', 'student'] },
       ],
     },
     {

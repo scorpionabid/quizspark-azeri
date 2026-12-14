@@ -3,10 +3,13 @@ import { useNavigate } from "react-router-dom";
 import { Search, Filter, SlidersHorizontal } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { QuizCard } from "@/components/quiz/QuizCard";
+import { MessageCreatorDialog } from "@/components/quiz/MessageCreatorDialog";
 import { CategoryFilter } from "@/components/quiz/CategoryFilter";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { usePublicQuizzes, useQuizzesMeta, Quiz as DbQuiz } from "@/hooks/useQuizzes";
+import { useQuizCreators } from "@/hooks/useQuizCreators";
+import { toast } from "sonner";
 import { getSubjectIcon } from "@/lib/constants/subjects";
 import { PageLoader } from "@/components/ui/loading-spinner";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -26,10 +29,13 @@ export default function QuizzesPage() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [difficulty, setDifficulty] = useState<string>("all");
   const [sortBy, setSortBy] = useState<string>("popular");
+  const [messageQuiz, setMessageQuiz] = useState<DbQuiz | null>(null);
 
   const { data: quizzes = [], isLoading, error } = usePublicQuizzes();
   const quizIds = React.useMemo(() => quizzes.map(q => q.id), [quizzes]);
   const { data: quizzesMeta } = useQuizzesMeta(quizIds);
+  const creatorIds = React.useMemo(() => quizzes.map(q => q.creator_id).filter(Boolean), [quizzes]);
+  const { data: creatorsMap = {} } = useQuizCreators(creatorIds);
 
   const isGuest = !user || user.role === 'guest';
 
@@ -90,6 +96,15 @@ export default function QuizzesPage() {
       return;
     }
     navigate(`/quiz/${quiz.id}?preview=true`);
+  };
+
+  const handleMessageCreator = (quiz: DbQuiz) => {
+    if (!user || user.role === 'guest') {
+      toast.info("Müəllimə mesaj yazmaq üçün daxil olun");
+      navigate('/auth');
+      return;
+    }
+    setMessageQuiz(quiz);
   };
 
   if (isLoading) {
@@ -199,6 +214,8 @@ export default function QuizzesPage() {
                 onPlay={handlePlayQuiz}
                 onPreview={handlePreviewQuiz}
                 isGuest={isGuest}
+                creator={creatorsMap[quiz.creator_id]}
+                onMessageCreator={handleMessageCreator}
               />
             ))}
           </div>
@@ -218,6 +235,15 @@ export default function QuizzesPage() {
           />
         )}
       </div>
+
+      <MessageCreatorDialog
+        open={!!messageQuiz}
+        onOpenChange={(open) => {
+          if (!open) setMessageQuiz(null);
+        }}
+        quiz={messageQuiz}
+        creator={messageQuiz ? creatorsMap[messageQuiz.creator_id] : null}
+      />
     </div>
   );
 }

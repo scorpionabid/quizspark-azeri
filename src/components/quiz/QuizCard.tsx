@@ -1,11 +1,13 @@
-import { BookOpen, Clock, Users, Star, Trophy, Zap, Lock } from "lucide-react";
+import { BookOpen, Clock, Users, Star, Trophy, Zap, Lock, GraduationCap, MessageCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { FavoriteButton } from "./FavoriteButton";
 import { Quiz } from "@/hooks/useQuizzes";
+import { QuizCreator } from "@/hooks/useQuizCreators";
 import { getSubjectIcon } from "@/lib/constants/subjects";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface QuizCardProps {
   quiz: Quiz;
@@ -13,10 +15,13 @@ interface QuizCardProps {
   onPlay: (quiz: Quiz) => void;
   onPreview?: (quiz: Quiz) => void;
   isGuest?: boolean;
+  creator?: QuizCreator | null;
+  onMessageCreator?: (quiz: Quiz) => void;
 }
 
-export function QuizCard({ quiz, questionCount, onPlay, onPreview, isGuest }: QuizCardProps) {
+export function QuizCard({ quiz, questionCount, onPlay, onPreview, isGuest, creator, onMessageCreator }: QuizCardProps) {
   const { t, language } = useLanguage();
+  const { user } = useAuth();
   const subjectIcon = getSubjectIcon(quiz.subject);
 
   const getDifficultyLabel = (diff?: string) => {
@@ -145,6 +150,32 @@ export function QuizCard({ quiz, questionCount, onPlay, onPreview, isGuest }: Qu
             <Badge variant={quiz.difficulty} className="text-[10px] py-0 px-1.5">
               {getDifficultyLabel(quiz.difficulty)}
             </Badge>
+          )}
+        </div>
+
+        {/* Creator */}
+        <div className="mb-2.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <GraduationCap className="h-3.5 w-3.5 shrink-0 text-primary/70" />
+            <span className="truncate font-medium">
+              {creator?.full_name || t('default_teacher', 'Müəllim')}
+            </span>
+          </div>
+          {onMessageCreator && user?.id !== quiz.creator_id && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 shrink-0 rounded-full text-muted-foreground hover:text-primary hover:bg-primary/10"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMessageCreator(quiz);
+              }}
+              title={t('btn_message_creator', 'Müəllimə yaz')}
+              aria-label={t('btn_message_creator', 'Müəllimə yaz')}
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+            </Button>
           )}
         </div>
 
