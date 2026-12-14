@@ -51,8 +51,12 @@ export default function SupportChatPage() {
     const { mutateAsync: sendMessage, isPending: isSending } = useSendMessage();
     const { mutate: markAsRead } = useMarkAsRead();
 
-    const [selectedUserId, setSelectedUserId] = useState<string | undefined>(toParam);
-    const [mobileShowThread, setMobileShowThread] = useState<boolean>(Boolean(toParam));
+    const [selectedUserId, setSelectedUserId] = useState<string | undefined>(() =>
+        toParam && toParam !== user?.id ? toParam : undefined
+    );
+    const [mobileShowThread, setMobileShowThread] = useState<boolean>(() =>
+        Boolean(toParam && toParam !== user?.id)
+    );
     const [searchQuery, setSearchQuery] = useState("");
     const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -61,18 +65,21 @@ export default function SupportChatPage() {
         if (toParam && toParam !== user?.id) {
             setSelectedUserId(toParam);
             setMobileShowThread(true);
+        } else if (toParam && toParam === user?.id) {
+            setSelectedUserId(undefined);
+            setMobileShowThread(false);
         }
     }, [toParam, user?.id]);
 
     // Auto-select first conversation or Admin Dəstək on desktop when nothing is selected
     useEffect(() => {
-        if (selectedUserId || toParam) return;
+        if (convsLoading || selectedUserId || (toParam && toParam !== user?.id)) return;
         if (conversations.length > 0) {
             setSelectedUserId(conversations[0].user_id);
         } else if (supportAdminId) {
             setSelectedUserId(supportAdminId);
         }
-    }, [conversations, supportAdminId, selectedUserId, toParam]);
+    }, [convsLoading, conversations, supportAdminId, selectedUserId, toParam, user?.id]);
 
     const isSelectedInConvs = useMemo(
         () => Boolean(selectedUserId && conversations.some((c) => c.user_id === selectedUserId)),
@@ -183,7 +190,10 @@ export default function SupportChatPage() {
 
     // Admins have their own multi-conversation dashboard at /admin/chat
     if (role === "admin") {
-        return <Navigate to="/admin/chat" replace />;
+        const adminTarget = toParam
+            ? `/admin/chat?to=${encodeURIComponent(toParam)}`
+            : "/admin/chat";
+        return <Navigate to={adminTarget} replace />;
     }
 
     const handleSelectConversation = (userId: string) => {

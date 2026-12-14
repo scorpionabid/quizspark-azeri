@@ -5,13 +5,18 @@ import { ChatInput } from "@/components/chat/ChatInput";
 import { ConversationList } from "@/components/chat/ConversationList";
 import { Loader2, MessageSquare, User, ShieldCheck, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Card, CardContent } from "@/components/ui/card";
 
 export default function AdminChatPage() {
     const { user } = useAuth();
+    const [searchParams] = useSearchParams();
+    const toParam = searchParams.get("to") || undefined;
     const { data: conversations, isLoading: convsLoading } = useConversations();
-    const [selectedUserId, setSelectedUserId] = useState<string | undefined>();
+    const [selectedUserId, setSelectedUserId] = useState<string | undefined>(() =>
+        toParam && toParam !== user?.id ? toParam : undefined
+    );
     const [searchQuery, setSearchQuery] = useState("");
 
     const { messages, isLoading: messagesLoading } = useSupportMessages(selectedUserId);
@@ -19,12 +24,19 @@ export default function AdminChatPage() {
     const { mutate: markAsRead } = useMarkAsRead();
     const scrollRef = useRef<HTMLDivElement>(null);
 
+    // Sync URL ?to= param when redirected from /chat?to=...
+    useEffect(() => {
+        if (toParam && toParam !== user?.id) {
+            setSelectedUserId(toParam);
+        }
+    }, [toParam, user?.id]);
+
     // Set first conversation as selected if none selected
     useEffect(() => {
-        if (conversations && conversations.length > 0 && !selectedUserId) {
+        if (!convsLoading && conversations && conversations.length > 0 && !selectedUserId && !toParam) {
             setSelectedUserId(conversations[0].user_id);
         }
-    }, [conversations, selectedUserId]);
+    }, [convsLoading, conversations, selectedUserId, toParam]);
 
     // Mark as read when messages load or selected user changes
     useEffect(() => {
